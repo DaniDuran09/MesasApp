@@ -1,8 +1,23 @@
 # SillitasApp — Aplicación Móvil
 
-Aplicación móvil multiplataforma (**iOS** y **Android**) desarrollada con **React Native y Expo** para la operación interna de negocios de renta de mobiliario para eventos (sillas, mesas, mantelería, vajilla, toldos y carpas).
+Aplicación móvil multiplataforma (**iOS** y **Android**) construida con **React Native + Expo** para la operación interna de negocios de renta de mobiliario para eventos (sillas, mesas, mantelería, vajilla, toldos y carpas).
 
-> **Estado del repositorio:** Proyecto base limpio en **React Native + Expo** (sin pantallas ni lógica previa y sin `node_modules` instalado), listo para ejecutar `npm install` o para que alguien más lo recree desde cero siguiendo esta guía.
+> **Estado actual del repositorio:** Proyecto base limpio en **React Native + Expo Router** (solo con `src/app/_layout.tsx` y `src/app/index.tsx` en blanco), listo para clonar, instalar dependencias con `npm install` y comenzar a desarrollar los módulos de la app móvil.
+
+---
+
+## Stack base ya incluido en el proyecto
+
+Este repositorio ya cuenta con la configuración inicial lista para trabajar:
+
+- **Expo SDK:** `~57.0.13`
+- **React Native:** `0.86.2` / **React:** `19.2.3`
+- **Navegación:** `expo-router` (`~57.0.13`) con `typedRoutes` y `reactCompiler` habilitados en `app.json`
+- **Lenguaje:** TypeScript (`~6.0.3`) en modo estricto (`tsconfig.json`)
+- **Animaciones y gestos:** `react-native-reanimated`, `react-native-gesture-handler`, `react-native-screens`, `react-native-safe-area-context`
+- **Utilidades Expo base:** `expo-constants`, `expo-device`, `expo-font`, `expo-image`, `expo-linking`, `expo-splash-screen`, `expo-status-bar`, `expo-system-ui`, `expo-web-browser`
+
+> **Nota:** Antes de escribir código, revisa la documentación oficial versionada de Expo para este SDK (`https://docs.expo.dev/versions/v57.0.0/`, referenciada en `AGENTS.md`).
 
 ---
 
@@ -11,7 +26,7 @@ Aplicación móvil multiplataforma (**iOS** y **Android**) desarrollada con **Re
 Este repositorio corresponde **exclusivamente a la aplicación móvil** de SillitasApp.
 
 ### Incluido en el MVP móvil
-- **App única con navegación condicional por rol:** Una sola base de código en React Native (Expo) que renderiza el módulo correspondiente según el rol autenticado (`admin` o `employee`).
+- **App única con navegación condicional por rol:** Una sola base de código que renderiza el módulo correspondiente según el rol autenticado (`admin` o `employee`).
 - **Módulo Administrador (`admin`):** Revisión y confirmación/rechazo de pre-reservas, tablero de pedidos, gestión de catálogo e inventario (stock total, dañado y faltante), configuración de precios, zonas de flete y flotilla, asignación de rutas a choferes, aprobación de solicitudes de modificación y cierre definitivo de pedidos.
 - **Módulo Empleado / Repartidor (`employee`):** Hojas de ruta diarias asignadas, checklists interactivos de carga en bodega, entrega y recolección, captura de firmas y evidencia fotográfica con cámara nativa, y reporte de daños o faltantes.
 - **Operación offline segura (Outbox del Chofer):** Cola local en SQLite o MMKV cifrado para registrar checklists, notas y fotos en zonas sin cobertura celular, con sincronización idempotente al recuperar conexión.
@@ -31,7 +46,7 @@ Este repositorio corresponde **exclusivamente a la aplicación móvil** de Silli
 
 ## Documentación técnica
 
-Antes de comenzar a programar, consulta la documentación detallada en la carpeta [`docs/`](./docs):
+Antes de comenzar a desarrollar los módulos, consulta la documentación detallada en la carpeta [`docs/`](./docs):
 
 | Documento | Contenido |
 | :--- | :--- |
@@ -45,12 +60,12 @@ Antes de comenzar a programar, consulta la documentación detallada en la carpet
 
 Asegúrate de contar con las siguientes herramientas instaladas en tu equipo:
 
-- **Node.js** (versión LTS recomendada: v20+ o v22+) y **npm** (incluido con Node).
+- **Node.js** (versión LTS recomendada: v20+ o v22+) y **npm**.
 - **Git** para control de versiones.
 - **Watchman** *(solo macOS, recomendado por React Native)*: `brew install watchman`.
-- **iOS *(solo macOS)*:** Xcode instalado desde la App Store con iOS Simulator configurado y CocoaPods (si se compila localmente).
+- **iOS *(solo macOS)*:** Xcode instalado desde la App Store con iOS Simulator configurado.
 - **Android:** Android Studio con Android SDK, Platform Tools (`adb`) y al menos un dispositivo virtual (AVD / Emulator) configurado.
-- **Dispositivo físico (opcional):** App **Expo Go** para pruebas rápidas iniciales o **Development Build** (recomendado cuando se integren cámara, SQLite/MMKV y notificaciones push nativas).
+- **Dispositivo físico (opcional):** **Expo Go** para pruebas rápidas iniciales o **Development Build** (requerido al integrar cámara avanzada, MMKV o notificaciones push nativas).
 - **EAS CLI** *(para compilaciones en la nube y distribución a TestFlight / Play Internal Testing)*:
   ```bash
   npm install -g eas-cli
@@ -58,41 +73,72 @@ Asegúrate de contar con las siguientes herramientas instaladas en tu equipo:
 
 ---
 
-## Crear el proyecto desde cero
+## Instalación y ejecución local
 
-Sigue estos pasos cuando estés listo para inicializar la aplicación móvil dentro de este repositorio limpio:
-
-### 1. Inicializar la plantilla base de Expo (TypeScript + Expo Router)
-
-Desde la raíz del repositorio (o en una carpeta temporal si el directorio ya contiene archivos como `README.md` y `docs/`):
+### 1. Clonar el repositorio e instalar dependencias
 
 ```bash
-# Opción A: Crear en carpeta temporal y mover archivos a la raíz del repo
-npx create-expo-app@latest temp-sillitas-mobile --template default
+git clone https://github.com/DaniDuran09/MesasApp.git
+cd MesasApp
+npm install
 ```
 
-> **Nota:** Antes de escribir código, revisa la documentación oficial versionada de Expo correspondiente al SDK instalado (ver `AGENTS.md` si aplica).
-
-Si deseas dejar `src/app` completamente en blanco tras crear el proyecto con la plantilla `default`, ejecuta:
+### 2. Ejecutar la aplicación
 
 ```bash
-npm run reset-project
+# Iniciar Metro Bundler (Expo)
+npm start
+
+# Abrir directamente en simulador iOS (solo macOS)
+npm run ios
+
+# Abrir directamente en emulador Android
+npm run android
+
+# Abrir en navegador web
+npm run web
 ```
 
-### 2. Instalar las dependencias móviles requeridas por la arquitectura
-
-Usa siempre `npx expo install` para garantizar versiones compatibles con tu SDK de Expo:
+### 3. Verificación de tipos y linter
 
 ```bash
-# Navegación y utilidades base (si no vienen ya incluidas en la plantilla)
-npx expo install expo-router expo-constants expo-linking expo-status-bar react-native-safe-area-context react-native-screens
+# Verificar TypeScript sin generar archivos
+npx tsc --noEmit
 
+# Ejecutar linter de Expo
+npm run lint
+```
+
+### 4. Variables de entorno (al conectar la API)
+
+Crea un archivo `.env.local` o `.env` en la raíz (ignorado por Git). Todas las variables accesibles desde el cliente en Expo deben usar el prefijo `EXPO_PUBLIC_`:
+
+```env
+# URL base de la API REST (entorno local o staging)
+EXPO_PUBLIC_API_URL=https://api-staging.tudominio.com
+
+# Ambiente actual de ejecución (development | staging | production)
+EXPO_PUBLIC_APP_ENV=development
+
+# DSN público de Sentry para monitoreo de errores en móvil (opcional en local)
+EXPO_PUBLIC_SENTRY_DSN=
+```
+
+> **Seguridad:** Nunca guardes llaves privadas, tokens maestros, secretos de almacenamiento ni credenciales de servidor en el código móvil ni en archivos versionados en Git.
+
+---
+
+## Dependencias adicionales por instalar (al implementar Fase 3)
+
+La base de navegación y Expo Router ya está instalada en `package.json`. Conforme se implementen los módulos descritos en `docs/`, instala únicamente los paquetes adicionales necesarios usando `npx expo install` para mantener compatibilidad con el SDK 57:
+
+```bash
 # Almacenamiento seguro de sesión (JWT)
 npx expo install expo-secure-store
 
 # Persistencia local para Outbox offline del chofer (elegir una o combinar)
 npx expo install expo-sqlite
-# Alternativa/complemento clave-valor cifrado: react-native-mmkv (requiere Development Build)
+# Alternativa clave-valor cifrado: react-native-mmkv (requiere Development Build)
 
 # Detección de conectividad para sincronización del Outbox
 npx expo install @react-native-community/netinfo
@@ -100,21 +146,40 @@ npx expo install @react-native-community/netinfo
 # Cámara nativa y optimización de evidencias fotográficas
 npx expo install expo-camera expo-image-manipulator expo-file-system
 
-# Notificaciones push (FCM / APNs)
-npx expo install expo-notifications expo-device
+# Notificaciones push (FCM / APNs) — expo-device ya está incluido
+npx expo install expo-notifications
 
 # Generación de UUID v4 para client_mutation_id (idempotencia offline)
 npx expo install expo-crypto
 ```
 
-> **Importante:** Varios módulos nativos (notificaciones push remotas, cámara avanzada, MMKV) requieren un **Development Build** (`eas build --profile development` o `npx expo prebuild`) en lugar de Expo Go.
+> **Importante:** Módulos nativos como notificaciones push remotas, cámara avanzada y MMKV requieren un **Development Build** (`eas build --profile development` o `npx expo prebuild`) en lugar de Expo Go.
 
-### 3. Estructura de carpetas recomendada
+---
+
+## Estructura del proyecto
+
+### Estructura actual (base limpia)
+
+```text
+MesasApp/
+├── app.json                  # Configuración de Expo (nombre, íconos, plugins, typedRoutes)
+├── package.json              # Dependencias base de Expo SDK 57 + React Native
+├── tsconfig.json             # Configuración TypeScript estricta (alias @/* -> ./src/*)
+├── assets/                   # Íconos y splash screen base
+├── docs/                     # Documentación técnica y funcional (solo móvil)
+└── src/
+    └── app/
+        ├── _layout.tsx       # Layout raíz de Expo Router
+        └── index.tsx         # Pantalla inicial en blanco
+```
+
+### Estructura objetivo recomendada para `src/`
 
 ```text
 src/
 ├── app/                      # Rutas de Expo Router (solo pantallas y layouts)
-│   ├── _layout.tsx           # Layout raíz: verificación de sesión y redirección por rol
+│   ├── _layout.tsx           # Verificación de sesión JWT y redirección por rol
 │   ├── (auth)/               # Flujo de inicio de sesión
 │   │   └── login.tsx
 │   ├── (admin)/              # Módulo Administrador (Dueño)
@@ -137,57 +202,15 @@ src/
 
 ---
 
-## Instalación y configuración (una vez inicializado el proyecto)
+## Compilación y distribución interna (Piloto)
 
-Cuando el proyecto ya cuente con su `package.json` y archivos base, cualquier integrante del equipo podrá instalarlo y correrlo así:
-
-### 1. Clonar el repositorio e instalar dependencias
-
-```bash
-git clone <URL_DEL_REPOSITORIO>
-cd MesasApp
-npm install
-```
-
-### 2. Configurar variables de entorno
-
-Crear un archivo `.env` en la raíz (ignorado por Git; mantener una plantilla `.env.example` sin secretos). Todas las variables públicas en Expo deben usar el prefijo `EXPO_PUBLIC_`:
-
-```env
-# URL base de la API REST (entorno local o staging)
-EXPO_PUBLIC_API_URL=https://api-staging.tudominio.com
-
-# Ambiente actual de ejecución (development | staging | production)
-EXPO_PUBLIC_APP_ENV=development
-
-# DSN público de Sentry para monitoreo de errores en móvil (opcional en local)
-EXPO_PUBLIC_SENTRY_DSN=
-```
-
-> **Seguridad:** Nunca guardes llaves privadas, tokens maestros, secretos de almacenamiento ni credenciales de servidor en el código móvil ni en archivos versionados en Git.
-
-### 3. Ejecutar en entorno local
-
-```bash
-# Iniciar Metro Bundler
-npx expo start
-
-# Abrir directamente en simulador iOS (solo macOS)
-npm run ios
-
-# Abrir directamente en emulador Android
-npm run android
-```
-
-### 4. Compilación y distribución interna (Piloto)
-
-Para compilar builds nativos de desarrollo o distribución interna (**TestFlight** en iOS y **Google Play Internal Testing** en Android) mediante EAS:
+Para generar builds nativos de desarrollo o distribución interna (**TestFlight** en iOS y **Google Play Internal Testing** en Android) mediante EAS:
 
 ```bash
 # Iniciar sesión en Expo
 eas login
 
-# Configurar proyecto EAS (genera eas.json cuando se inicie la Fase 3)
+# Configurar proyecto EAS (genera eas.json al iniciar la Fase 3)
 eas build:configure
 
 # Generar build de desarrollo
@@ -201,7 +224,7 @@ eas build --profile preview --platform all
 
 ## Convenciones y estándares recomendados
 
-- **TypeScript estricto:** Mantener `"strict": true` en `tsconfig.json` para reducir errores en tiempo de ejecución.
-- **Linter y formato:** Configurar ESLint y Prettier mediante `npx expo lint` al inicializar el proyecto.
+- **TypeScript estricto:** Mantener `"strict": true` en `tsconfig.json` y validar con `npx tsc --noEmit`.
+- **Alias de rutas:** Usar `@/` para importar desde `src/` y `@/assets/` para recursos en `assets/`.
 - **Diseño orientado a campo (Módulo Empleado):** Botones grandes, tipografía clara, alto contraste y retroalimentación visible del estado de sincronización offline.
 - **Aislamiento de sesión:** Limpiar por completo caché local, tokens en `SecureStore` y estado en memoria al cerrar sesión.
