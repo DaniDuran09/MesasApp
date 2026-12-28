@@ -1,0 +1,68 @@
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { Icon } from '@/components/Icon';
+import { Colors, Radii, Spacing } from '@/constants/theme';
+
+export function CountdownPill({ expiresAt }: { expiresAt: string }) {
+  const [remainingMin, setRemainingMin] = useState(() =>
+    Math.max(0, Math.round((new Date(expiresAt).getTime() - Date.now()) / 60_000))
+  );
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setRemainingMin(
+        Math.max(0, Math.round((new Date(expiresAt).getTime() - Date.now()) / 60_000))
+      );
+    }, 30_000);
+    return () => clearInterval(id);
+  }, [expiresAt]);
+
+  const urgent = remainingMin <= 45;
+  const hrs = Math.floor(remainingMin / 60);
+  const mins = remainingMin % 60;
+  const label = hrs > 0 ? `Vence en ${hrs}h ${mins}m` : `Vence en ${mins} min`;
+
+  return (
+    <View
+      style={[
+        styles.pill,
+        {
+          backgroundColor: urgent ? Colors.dangerSoft : Colors.warningSoft,
+          borderColor: urgent ? Colors.dangerBorder : Colors.warningBorder,
+        },
+      ]}
+    >
+      <Icon
+        name="timer"
+        size={13}
+        color={urgent ? Colors.dangerDark : Colors.warningDark}
+      />
+      <Text
+        style={[
+          styles.label,
+          { color: urgent ? Colors.dangerDark : Colors.warningDark },
+        ]}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 3,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+  },
+  label: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+});
