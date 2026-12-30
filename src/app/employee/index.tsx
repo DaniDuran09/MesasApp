@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,18 +10,20 @@ import { ConnectivityBanner } from '@/components/ConnectivityBanner';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
-import { Badge, FulfillmentStatusBadge } from '@/components/StatusBadge';
-import { Colors, Radii, Shadow, Spacing } from '@/constants/theme';
+import { FulfillmentStatusBadge } from '@/components/StatusBadge';
+import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
 
 export default function EmployeeRouteSheetScreen() {
   const router = useRouter();
-  const { currentUser, fulfillments, vehicles, outbox, logout, loginAsRole } = useApp();
+  const { currentUser, fulfillments, vehicles, outbox, isOnline, logout, loginAsRole } = useApp();
 
   const myRoutes = fulfillments;
   const deliveriesCount = myRoutes.filter((f) => f.taskType === 'delivery').length;
   const pickupsCount = myRoutes.filter((f) => f.taskType === 'pickup').length;
-  const pendingOutbox = outbox.filter((m) => m.status === 'pending' || m.status === 'failed').length;
+  const pendingOutbox = outbox.filter(
+    (m) => m.status === 'pending' || m.status === 'failed' || m.status === 'syncing'
+  ).length;
   const myVehicle = vehicles[0];
 
   const openMaps = (lat: number, lng: number, address: string) => {
@@ -31,16 +34,20 @@ export default function EmployeeRouteSheetScreen() {
   return (
     <AmbientBackground variant="field">
       <SafeAreaView style={styles.safeArea} edges={['top']}>
-        {/* Floating glass network & outbox pill */}
-        <ConnectivityBanner onOpenOutbox={() => router.push('/employee/outbox')} />
-
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <ConnectivityBanner onOpenOutbox={() => router.push('/employee/outbox')} />
+
           {/* Header */}
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <View style={styles.roleBadge}>
-                <Icon name="truck" size={14} color={Colors.textInverse} />
-                <Text style={styles.roleBadgeText}>HOJA DE RUTA</Text>
+                <LinearGradient
+                  colors={Colors.brandGradient}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.roleDot}
+                />
+                <Text style={styles.roleBadgeText}>HOJA DE RUTA DEL DÍA</Text>
               </View>
               <Text style={styles.title}>{currentUser?.name ?? 'Repartidor'}</Text>
               <Text style={styles.vehicleText}>
@@ -49,30 +56,29 @@ export default function EmployeeRouteSheetScreen() {
             </View>
             <Pressable
               onPress={() => {
-                logout();
-                router.replace('/login');
+                void logout().then(() => router.replace('/login'));
               }}
-              style={styles.logoutBtn}
+              style={({ pressed }) => [styles.logoutBtn, pressed && { opacity: 0.72 }]}
               accessibilityRole="button"
               accessibilityLabel="Cerrar sesión"
             >
-              <Icon name="logout" size={22} color={Colors.text} />
+              <Icon name="logout" size={18} color={Colors.text} />
             </Pressable>
           </View>
 
-          {/* Glass Field Counters */}
+          {/* Field Glass Counters */}
           <View style={styles.countersRow}>
             <View style={styles.counterFlex}>
-              <GlassSurface borderRadius={Radii.lg} intensity={64} contentStyle={styles.counterCard}>
-                <Text style={[styles.counterNum, { color: Colors.primaryDark }]}>
+              <GlassSurface variant="regular" borderRadius={Radii.lg} contentStyle={styles.counterCard}>
+                <Text style={[styles.counterNum, { color: Colors.sky }]}>
                   {deliveriesCount}
                 </Text>
                 <Text style={styles.counterLabel}>Entregas</Text>
               </GlassSurface>
             </View>
             <View style={styles.counterFlex}>
-              <GlassSurface borderRadius={Radii.lg} intensity={64} contentStyle={styles.counterCard}>
-                <Text style={[styles.counterNum, { color: Colors.warningDark }]}>
+              <GlassSurface variant="regular" borderRadius={Radii.lg} contentStyle={styles.counterCard}>
+                <Text style={[styles.counterNum, { color: Colors.coralWarm }]}>
                   {pickupsCount}
                 </Text>
                 <Text style={styles.counterLabel}>Recolecciones</Text>
@@ -80,19 +86,15 @@ export default function EmployeeRouteSheetScreen() {
             </View>
             <Pressable onPress={() => router.push('/employee/outbox')} style={styles.counterFlex}>
               <GlassSurface
+                variant="regular"
                 borderRadius={Radii.lg}
-                intensity={64}
-                style={
-                  pendingOutbox > 0
-                    ? { borderColor: Colors.warningDark, borderWidth: 1.5 }
-                    : undefined
-                }
+                style={pendingOutbox > 0 ? { borderColor: Colors.coralBorder } : undefined}
                 contentStyle={styles.counterCard}
               >
                 <Text
                   style={[
                     styles.counterNum,
-                    { color: pendingOutbox > 0 ? Colors.warningDark : Colors.successDark },
+                    { color: pendingOutbox > 0 ? Colors.coralWarm : Colors.mint },
                   ]}
                 >
                   {pendingOutbox}
@@ -102,8 +104,8 @@ export default function EmployeeRouteSheetScreen() {
             </Pressable>
           </View>
 
-          {/* Route Cards */}
-          <Text style={styles.sectionTitle}>Servicios asignados hoy</Text>
+          {/* Vertical Route Cards */}
+          <Text style={styles.sectionTitle}>Servicios asignados ({myRoutes.length})</Text>
 
           {myRoutes.length === 0 ? (
             <EmptyState
@@ -122,42 +124,93 @@ export default function EmployeeRouteSheetScreen() {
                       ? 'Continuar carga'
                       : route.status === 'in_route'
                         ? 'Registrar entrega'
-                        : route.status === 'in_pickup'
-                          ? 'Continuar recolección'
-                          : 'Ver resumen del servicio';
+                        : route.status === 'delivered'
+                          ? 'Iniciar recolección'
+                          : route.status === 'in_pickup'
+                            ? 'Continuar recolección'
+                            : 'Ver resumen del servicio';
 
                 const actionVariant =
                   route.status === 'in_route'
                     ? 'success'
-                    : route.status === 'in_pickup'
+                    : route.status === 'delivered' || route.status === 'in_pickup'
                       ? 'warning'
-                      : route.status === 'delivered' || route.status === 'completed'
+                      : route.status === 'completed'
                         ? 'secondary'
                         : 'primary';
 
                 return (
-                  <Card key={route.id} highContrast elevated style={styles.routeCard}>
+                  <Card
+                    key={route.id}
+                    highContrast
+                    borderRadius={Radii.xl}
+                    style={styles.routeCard}
+                  >
+                    {/* Top Schedule (Sky Blue) + Status Badge (Coral/Mint) */}
                     <View style={styles.routeTop}>
-                      <View style={styles.typeRow}>
-                        <Badge
-                          label={isPickup ? 'RECOLECCIÓN' : 'ENTREGA'}
-                          bg={isPickup ? '#FEF3C7' : Colors.primarySoft}
-                          text={isPickup ? '#92400E' : Colors.primaryDark}
-                          border={isPickup ? Colors.warningDark : Colors.primary}
-                          large
-                        />
-                        <Text style={styles.timeText}>{route.scheduledTimeLabel}</Text>
+                      <View style={styles.schedulePill}>
+                        <Icon name="clock" size={13} color={Colors.sky} />
+                        <Text style={styles.schedulePillText}>
+                          {route.scheduledTimeLabel} · {isPickup ? 'RECOLECCIÓN' : 'ENTREGA'}
+                        </Text>
                       </View>
                       <FulfillmentStatusBadge status={route.status} large />
                     </View>
 
-                    <View>
-                      <Text style={styles.folio}>Pedido {route.orderFolio}</Text>
-                      <Text style={styles.customerName}>{route.customerName}</Text>
+                    <View style={styles.titleRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.folio}>Pedido #{route.orderFolio}</Text>
+                        <Text style={styles.customerName}>{route.customerName}</Text>
+                      </View>
+
+                      <View
+                        style={[
+                          styles.syncIndicatorPill,
+                          {
+                            backgroundColor:
+                              route.pendingSyncCount > 0 || !isOnline
+                                ? Colors.coralSoft
+                                : Colors.mintSoft,
+                            borderColor:
+                              route.pendingSyncCount > 0 || !isOnline
+                                ? Colors.coralBorder
+                                : Colors.mintBorder,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.syncDot,
+                            {
+                              backgroundColor:
+                                route.pendingSyncCount > 0 || !isOnline
+                                  ? Colors.coralWarm
+                                  : Colors.mint,
+                            },
+                          ]}
+                        />
+                        <Text
+                          style={[
+                            styles.syncIndicatorText,
+                            {
+                              color:
+                                route.pendingSyncCount > 0 || !isOnline
+                                  ? Colors.coralWarm
+                                  : Colors.mint,
+                            },
+                          ]}
+                        >
+                          {route.pendingSyncCount > 0
+                            ? `Cola local (${route.pendingSyncCount})`
+                            : isOnline
+                              ? 'Sincronizado'
+                              : 'Cola local'}
+                        </Text>
+                      </View>
                     </View>
 
                     <View style={styles.addressBox}>
-                      <Icon name="pin" size={20} color={Colors.text} />
+                      <Icon name="pin" size={19} color={Colors.sky} />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.addressText}>{route.eventAddress}</Text>
                         <Text style={styles.zoneText}>{route.zoneName}</Text>
@@ -166,17 +219,8 @@ export default function EmployeeRouteSheetScreen() {
 
                     {route.notes ? (
                       <View style={styles.noteStrip}>
-                        <Icon name="info" size={16} color={Colors.text} />
+                        <Icon name="info" size={16} color={Colors.sky} />
                         <Text style={styles.noteText}>{route.notes}</Text>
-                      </View>
-                    ) : null}
-
-                    {route.pendingSyncCount > 0 ? (
-                      <View style={styles.pendingStrip}>
-                        <Icon name="cloudOff" size={16} color={Colors.warningDark} />
-                        <Text style={styles.pendingText}>
-                          {route.pendingSyncCount} cambio guardado offline pendiente por enviar
-                        </Text>
                       </View>
                     ) : null}
 
@@ -189,9 +233,12 @@ export default function EmployeeRouteSheetScreen() {
                             : 'checklist'
                         }
                         variant={actionVariant}
+                        pill
                         size="lg"
                         fullWidth
-                        onPress={() => router.push(`/employee/routes/${route.id}`)}
+                        onPress={() =>
+                          router.push(`/employee/routes/${route.id}?orderId=${route.orderId}`)
+                        }
                       />
                       <View style={styles.secondaryRow}>
                         <View style={{ flex: 1 }}>
@@ -199,6 +246,7 @@ export default function EmployeeRouteSheetScreen() {
                             label="Abrir mapa"
                             icon="directions"
                             variant="secondary"
+                            pill
                             fullWidth
                             onPress={() => openMaps(route.lat, route.lng, route.eventAddress)}
                           />
@@ -208,6 +256,7 @@ export default function EmployeeRouteSheetScreen() {
                             label="Llamar"
                             icon="phone"
                             variant="secondary"
+                            pill
                             fullWidth
                             onPress={() =>
                               Linking.openURL(`tel:${route.customerPhone}`).catch(() =>
@@ -224,12 +273,13 @@ export default function EmployeeRouteSheetScreen() {
             </View>
           )}
 
-          {/* Quick demo link to Outbox and Admin switch */}
+          {/* Quick link to Outbox and Admin switch */}
           <Card>
             <Button
               label={`Ver cola offline (${pendingOutbox} pendientes)`}
               icon="sync"
               variant="secondary"
+              pill
               fullWidth
               onPress={() => router.push('/employee/outbox')}
             />
@@ -237,10 +287,10 @@ export default function EmployeeRouteSheetScreen() {
               label="Cambiar a vista Administrador (demo)"
               icon="shield"
               variant="ghost"
+              pill
               fullWidth
               onPress={() => {
-                loginAsRole('admin');
-                router.replace('/admin');
+                void loginAsRole('admin').then(() => router.replace('/admin'));
               }}
             />
           </Card>
@@ -268,42 +318,44 @@ const styles = StyleSheet.create({
   roleBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.text,
+    gap: 7,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
     alignSelf: 'flex-start',
-    paddingHorizontal: Spacing.sm + 2,
-    paddingVertical: 4,
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: 5,
     borderRadius: Radii.pill,
     marginBottom: 6,
   },
+  roleDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
   roleBadgeText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: Colors.textInverse,
+    fontSize: 10,
+    fontWeight: '700',
+    color: Colors.lilac,
     letterSpacing: 0.7,
   },
   title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: Colors.text,
-    letterSpacing: -0.5,
+    ...Typography.pageTitle,
   },
   vehicleText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.textSecondary,
+    ...Typography.caption,
+    fontWeight: '600',
     marginTop: 2,
   },
   logoutBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: Colors.glassSurfaceStrong,
-    borderWidth: 1.5,
-    borderColor: Colors.glassBorder,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
-    ...Shadow.card,
   },
   countersRow: {
     flexDirection: 'row',
@@ -317,19 +369,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   counterNum: {
-    fontSize: 28,
-    fontWeight: '900',
+    ...Typography.numeric,
+    fontSize: 24,
+    fontWeight: '700',
   },
   counterLabel: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: Colors.text,
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textSecondary,
     marginTop: 2,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: Colors.text,
+    ...Typography.sectionTitle,
   },
   routesList: {
     gap: Spacing.lg,
@@ -344,46 +395,78 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: Spacing.sm,
   },
-  typeRow: {
+  schedulePill: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.skySoft,
+    borderColor: Colors.skyBorder,
+    borderWidth: 1,
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: 5,
+  },
+  schedulePillText: {
+    ...Typography.numeric,
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.sky,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
     gap: Spacing.sm,
   },
-  timeText: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: Colors.text,
-  },
   folio: {
-    fontSize: 13,
-    fontWeight: '800',
+    ...Typography.numeric,
+    fontSize: 12,
+    fontWeight: '700',
     color: Colors.textSecondary,
   },
   customerName: {
-    fontSize: 20,
-    fontWeight: '900',
+    fontSize: 21,
+    fontWeight: '700',
     color: Colors.text,
     marginTop: 2,
+  },
+  syncIndicatorPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: Spacing.sm + 2,
+    paddingVertical: 4,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+  },
+  syncDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  syncIndicatorText: {
+    ...Typography.numeric,
+    fontSize: 10,
+    fontWeight: '700',
   },
   addressBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: Spacing.sm,
-    backgroundColor: 'rgba(226, 232, 240, 0.72)',
-    padding: Spacing.md,
+    backgroundColor: Colors.surfaceSecondary,
+    padding: Spacing.md + 2,
     borderRadius: Radii.md,
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.border,
   },
   addressText: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
     color: Colors.text,
-    lineHeight: 20,
+    lineHeight: 21,
   },
   zoneText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
     color: Colors.textSecondary,
     marginTop: 2,
   },
@@ -391,36 +474,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: Spacing.sm,
-    backgroundColor: 'rgba(240, 249, 255, 0.85)',
+    backgroundColor: Colors.skySoft,
     borderWidth: 1,
-    borderColor: Colors.infoBorder,
+    borderColor: Colors.skyBorder,
     borderRadius: Radii.md,
-    padding: Spacing.sm + 2,
+    padding: Spacing.sm + 4,
   },
   noteText: {
     flex: 1,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '500',
     color: Colors.text,
   },
-  pendingStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    backgroundColor: 'rgba(255, 251, 235, 0.88)',
-    borderWidth: 1.5,
-    borderColor: Colors.warningDark,
-    borderRadius: Radii.md,
-    padding: Spacing.sm + 2,
-  },
-  pendingText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '800',
-    color: Colors.warningDark,
-  },
   actionsWrap: {
-    gap: Spacing.sm,
+    gap: Spacing.sm + 2,
   },
   secondaryRow: {
     flexDirection: 'row',

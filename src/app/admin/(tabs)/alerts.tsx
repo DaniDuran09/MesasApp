@@ -7,39 +7,47 @@ import { Card } from '@/components/Card';
 import { Icon, type IconName } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
 import { Badge } from '@/components/StatusBadge';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
 import type { AlertType } from '@/types';
 
-const ALERT_META: Record<AlertType, { icon: IconName; color: string; bg: string; label: string }> = {
+const ALERT_META: Record<
+  AlertType,
+  { icon: IconName; color: string; bg: string; border: string; label: string }
+> = {
   expiring_soon: {
     icon: 'timer',
-    color: Colors.dangerDark,
-    bg: Colors.dangerSoft,
+    color: Colors.coralStrong,
+    bg: Colors.coralSoft,
+    border: Colors.coralBorder,
     label: 'Vencimiento',
   },
   pre_reservation: {
     icon: 'calendar',
-    color: Colors.warningDark,
-    bg: Colors.warningSoft,
+    color: Colors.coralWarm,
+    bg: Colors.coralSoft,
+    border: Colors.coralBorder,
     label: 'Pre-reserva',
   },
   modification: {
     icon: 'swap',
-    color: Colors.indigo,
-    bg: Colors.indigoSoft,
+    color: Colors.sky,
+    bg: Colors.skySoft,
+    border: Colors.skyBorder,
     label: 'Modificación',
   },
   damage_report: {
     icon: 'warning',
-    color: Colors.warningDark,
+    color: Colors.coralWarm,
     bg: Colors.warningSoft,
+    border: Colors.warningBorder,
     label: 'Daños / Mermas',
   },
   escalated: {
     icon: 'error',
-    color: Colors.dangerDark,
+    color: Colors.coralStrong,
     bg: Colors.dangerSoft,
+    border: Colors.dangerBorder,
     label: 'Escalado',
   },
 };
@@ -83,8 +91,13 @@ export default function AdminAlertsScreen() {
                     style={!alert.read ? styles.unreadCard : undefined}
                   >
                     <View style={styles.row}>
-                      <View style={[styles.iconBox, { backgroundColor: meta.bg }]}>
-                        <Icon name={meta.icon} size={22} color={meta.color} />
+                      <View
+                        style={[
+                          styles.iconBox,
+                          { backgroundColor: meta.bg, borderColor: meta.border },
+                        ]}
+                      >
+                        <Icon name={meta.icon} size={20} color={meta.color} />
                       </View>
                       <View style={{ flex: 1, gap: 4 }}>
                         <View style={styles.topRow}>
@@ -92,17 +105,18 @@ export default function AdminAlertsScreen() {
                             label={meta.label}
                             bg={meta.bg}
                             text={meta.color}
-                            border={meta.bg}
+                            border={meta.border}
                           />
                           {!alert.read ? <View style={styles.dot} /> : null}
                         </View>
                         <Text style={styles.alertTitle}>{alert.title}</Text>
                         <Text style={styles.alertDesc}>{alert.description}</Text>
+
                         <View style={styles.footer}>
                           <Text style={styles.folio}>Pedido {alert.orderFolio}</Text>
                           <View style={styles.actionRow}>
                             <Text style={styles.actionText}>Abrir pedido</Text>
-                            <Icon name="chevronRight" size={16} color={Colors.primaryDark} />
+                            <Icon name="chevronRight" size={15} color={Colors.lilac} />
                           </View>
                         </View>
                       </View>
@@ -124,28 +138,23 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: Spacing.lg,
-    paddingBottom: 112,
+    paddingBottom: 116,
     gap: Spacing.lg,
   },
   header: {
     gap: 2,
   },
   title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: Colors.text,
-    letterSpacing: -0.5,
+    ...Typography.pageTitle,
   },
   subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
+    ...Typography.caption,
   },
   list: {
     gap: Spacing.md,
   },
   unreadCard: {
-    borderColor: Colors.primaryBorder,
-    borderWidth: 1.5,
+    borderColor: Colors.coralBorder,
   },
   row: {
     flexDirection: 'row',
@@ -153,9 +162,10 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   iconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -168,11 +178,11 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.coralStrong,
   },
   alertTitle: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '700',
     color: Colors.text,
   },
   alertDesc: {
@@ -187,12 +197,13 @@ const styles = StyleSheet.create({
     marginTop: 6,
     paddingTop: Spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(148, 163, 184, 0.22)',
+    borderTopColor: Colors.borderSubtle,
   },
   folio: {
+    ...Typography.numeric,
     fontSize: 12,
-    fontWeight: '700',
-    color: Colors.textMuted,
+    fontWeight: '600',
+    color: Colors.textSecondary,
   },
   actionRow: {
     flexDirection: 'row',
@@ -202,6 +213,6 @@ const styles = StyleSheet.create({
   actionText: {
     fontSize: 13,
     fontWeight: '700',
-    color: Colors.primaryDark,
+    color: Colors.lilac,
   },
 });

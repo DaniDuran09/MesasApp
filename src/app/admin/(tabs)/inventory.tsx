@@ -1,10 +1,9 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,44 +13,272 @@ import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
-import { ModalSheet } from '@/components/ModalSheet';
+import { EmptyState, ModalSheet } from '@/components/ModalSheet';
 import { Badge } from '@/components/StatusBadge';
-import { Colors, formatMXN, Radii, Shadow, Spacing } from '@/constants/theme';
+import { WarmInput } from '@/components/WarmInput';
+import { WarmSwitch } from '@/components/WarmSwitch';
+import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
-import type { Product } from '@/types';
+import type { UIProduct } from '@/services/mappers';
+import { captureAndCompressPhoto, uploadToPresignedUrl } from '@/services/mediaService';
+import { storageApi } from '@/services/endpoints';
+import { ApiClientError, type InventoryLogType } from '@/types/api';
 
 type SectionTab = 'products' | 'packages' | 'logs';
 
+const CATEGORIES = ['Todos', 'Sillas', 'Mesas', 'Mantelería', 'Accesorios', 'Toldos'];
+
+const ADJUST_TYPES: {
+  type: InventoryLogType;
+  label: string;
+  desc: string;
+  color: string;
+  bg: string;
+  border: string;
+}[] = [
+  {
+    type: 'broken',
+    label: 'Dañado / Roto',
+    desc: 'Aumenta damagedQty',
+    color: Colors.coralWarm,
+    bg: Colors.coralSoft,
+    border: Colors.coralBorder,
+  },
+  {
+    type: 'lost',
+    label: 'Extraviado',
+    desc: 'Aumenta missingQty',
+    color: Colors.dangerDark,
+    bg: Colors.dangerSoft,
+    border: Colors.dangerBorder,
+  },
+  {
+    type: 'restocked',
+    label: 'Reabastecer',
+    desc: 'Suma a totalStock',
+    color: Colors.lilac,
+    bg: Colors.primarySoft,
+    border: Colors.primaryBorder,
+  },
+  {
+    type: 'repaired',
+    label: 'Reparado',
+    desc: 'Resta de damagedQty',
+    color: Colors.mint,
+    bg: Colors.mintSoft,
+    border: Colors.mintBorder,
+  },
+];
+
 export default function AdminInventoryScreen() {
-  const { products, packages, inventoryLogs, addProduct, adjustProductStock } = useApp();
+  const {
+    products,
+    packages,
+    inventoryLogs,
+    isOnline,
+    refreshProducts,
+    createCatalogProduct,
+    updateCatalogProduct,
+    adjustInventory,
+  } = useApp();
+
   const [tab, setTab] = useState<SectionTab>('products');
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('Todos');
+  const [includeInactive, setIncludeInactive] = useState(true);
 
-  const [newName, setNewName] = useState('');
-  const [newModel, setNewModel] = useState('');
-  const [newQty, setNewQty] = useState('50');
-  const [newPrice, setNewPrice] = useState('35');
+  const [adjustProduct, setAdjustProduct] = useState<UIProduct | null>(null);
+  const [adjustType, setAdjustType] = useState<InventoryLogType>('broken');
+  const [adjustQty, setAdjustQty] = useState(1);
+  const [adjustNotes, setAdjustNotes] = useState('');
+  const [adjustFileKey, setAdjustFileKey] = useState<string | undefined>(undefined);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [adjustSaving, setAdjustSaving] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
 
-  const handleCreateProduct = () => {
-    if (!newName.trim()) return;
-    addProduct({
-      name: newName.trim(),
-      model: newModel.trim() || 'MOD-01',
-      category: 'Sillas',
-      totalQty: Math.max(1, Number(newQty) || 10),
-      damagedQty: 0,
-      missingQty: 0,
-      dailyPrice: Math.max(1, Number(newPrice) || 20),
-      bufferHours: 4,
-    });
-    setNewName('');
-    setNewModel('');
-    setShowAddModal(false);
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<UIProduct | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formSku, setFormSku] = useState('');
+  const [formCategory, setFormCategory] = useState('Sillas');
+  const [formDesc, setFormDesc] = useState('');
+  const [formQty, setFormQty] = useState('50');
+  const [formPrice, setFormPrice] = useState('45');
+  const [formExtraPrice, setFormExtraPrice] = useState('25');
+  const [formBufferHours, setFormBufferHours] = useState('4');
+  const [formActive, setFormActive] = useState(true);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [productError, setProductError] = useState<string | null>(null);
+
+  const filteredProducts = products.filter((p) => {
+    if (!includeInactive && !p.active) return false;
+    if (selectedCategory !== 'Todos' && p.category.toLowerCase() !== selectedCategory.toLowerCase()) {
+      return false;
+    }
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return `${p.name} ${p.sku ?? ''} ${p.category} ${p.description ?? ''}`
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const handleApplyServerFilter = async (nextCategory: string, nextInactive: boolean) => {
+    setSelectedCategory(nextCategory);
+    setIncludeInactive(nextInactive);
+    try {
+      await refreshProducts({
+        category: nextCategory === 'Todos' ? undefined : nextCategory,
+        search: search.trim() || undefined,
+        includeInactive: nextInactive,
+      });
+    } catch {
+      // Keep local filter even if live query fails
+    }
   };
 
-  const liveSelected = selectedProduct
-    ? products.find((p) => p.id === selectedProduct.id) ?? null
+  const openCreateModal = () => {
+    setEditingProduct(null);
+    setFormName('');
+    setFormSku('');
+    setFormCategory('Sillas');
+    setFormDesc('');
+    setFormQty('50');
+    setFormPrice('45');
+    setFormExtraPrice('25');
+    setFormBufferHours('4');
+    setFormActive(true);
+    setProductError(null);
+    setProductModalOpen(true);
+  };
+
+  const openEditModal = (product: UIProduct) => {
+    setEditingProduct(product);
+    setFormName(product.name);
+    setFormSku(product.sku ?? '');
+    setFormCategory(product.category);
+    setFormDesc(product.description ?? '');
+    setFormQty(String(product.totalQty));
+    setFormPrice(String(product.dailyPrice));
+    setFormExtraPrice(
+      product.extraDayRate !== null && product.extraDayRate !== undefined
+        ? String(product.extraDayRate)
+        : ''
+    );
+    setFormBufferHours(String(product.bufferHours));
+    setFormActive(product.active);
+    setProductError(null);
+    setProductModalOpen(true);
+  };
+
+  const handleSaveProduct = async () => {
+    if (!formName.trim()) {
+      setProductError('El nombre del artículo es obligatorio.');
+      return;
+    }
+    setSavingProduct(true);
+    setProductError(null);
+    const qty = Math.max(0, Number.parseInt(formQty, 10) || 0);
+    const price = Math.max(0, Number.parseFloat(formPrice) || 0);
+    const extraRate = formExtraPrice.trim()
+      ? Math.max(0, Number.parseFloat(formExtraPrice) || 0)
+      : undefined;
+    const bufferHours = Math.max(0, Number.parseInt(formBufferHours, 10) || 4);
+
+    try {
+      if (editingProduct) {
+        await updateCatalogProduct(editingProduct.id, {
+          name: formName.trim(),
+          sku: formSku.trim() || null,
+          category: formCategory.trim() || 'Sillas',
+          description: formDesc.trim() || null,
+          totalStock: qty,
+          dailyPrice: price,
+          extraDayRate: extraRate ?? null,
+          bufferHours,
+          active: formActive,
+        });
+      } else {
+        await createCatalogProduct({
+          name: formName.trim(),
+          sku: formSku.trim() || undefined,
+          category: formCategory.trim() || 'Sillas',
+          description: formDesc.trim() || undefined,
+          totalStock: qty,
+          dailyPrice: price,
+          extraDayRate: extraRate,
+          bufferHours,
+          active: formActive,
+        });
+      }
+      setProductModalOpen(false);
+    } catch (err) {
+      setProductError(
+        err instanceof ApiClientError ? err.message : 'No se pudo guardar el artículo.'
+      );
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const openAdjustModal = (product: UIProduct) => {
+    setAdjustProduct(product);
+    setAdjustType('broken');
+    setAdjustQty(1);
+    setAdjustNotes('');
+    setAdjustFileKey(undefined);
+    setAdjustError(null);
+  };
+
+  const handleCaptureAdjustPhoto = async () => {
+    setUploadingPhoto(true);
+    setAdjustError(null);
+    try {
+      const captured = await captureAndCompressPhoto('library');
+      if (!captured) return;
+      if (isOnline) {
+        const ticket = await storageApi.getUploadUrl(captured.mimeType);
+        await uploadToPresignedUrl(ticket.uploadUrl, captured.uri, captured.mimeType);
+        setAdjustFileKey(ticket.fileKey);
+      } else {
+        setAdjustFileKey(`local://${captured.fileName}`);
+      }
+    } catch (err) {
+      setAdjustError(
+        err instanceof ApiClientError ? err.message : 'No se pudo adjuntar la fotografía.'
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSubmitAdjust = async () => {
+    if (!adjustProduct) return;
+    if (adjustQty <= 0) {
+      setAdjustError('La cantidad debe ser mayor a 0.');
+      return;
+    }
+    setAdjustSaving(true);
+    setAdjustError(null);
+    try {
+      await adjustInventory({
+        productId: adjustProduct.id,
+        type: adjustType,
+        quantity: adjustQty,
+        notes: adjustNotes.trim() || undefined,
+        evidenceFileKey: adjustFileKey,
+      });
+      setAdjustProduct(null);
+    } catch (err) {
+      setAdjustError(
+        err instanceof ApiClientError ? err.message : 'No se pudo aplicar el ajuste.'
+      );
+    } finally {
+      setAdjustSaving(false);
+    }
+  };
+
+  const liveAdjustProduct = adjustProduct
+    ? products.find((p) => p.id === adjustProduct.id) ?? adjustProduct
     : null;
 
   return (
@@ -60,121 +287,257 @@ export default function AdminInventoryScreen() {
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.title}>Inventario y tarifas</Text>
-              <Text style={styles.subtitle}>Stock físico, mermas, paquetes y auditoría</Text>
+              <Text style={styles.title}>Inventario y Catálogo</Text>
+              <Text style={styles.subtitle}>Disponibilidad en vivo, paquetes y mermas</Text>
             </View>
-            {tab === 'products' ? (
-              <Button
-                label="Nuevo"
-                icon="plus"
-                size="sm"
-                onPress={() => setShowAddModal(true)}
-              />
-            ) : null}
+            <Button
+              label="Nuevo"
+              icon="plus"
+              variant="brand"
+              pill
+              size="sm"
+              onPress={openCreateModal}
+            />
           </View>
 
-          {/* Glass Segmented Control */}
-          <GlassSurface variant="subtle" borderRadius={Radii.lg} contentStyle={styles.segmentWrap}>
+          {/* Frosted Glass Segmented Control */}
+          <GlassSurface variant="subtle" borderRadius={Radii.pill} contentStyle={styles.segmentWrap}>
             {(
               [
                 { key: 'products', label: 'Artículos' },
                 { key: 'packages', label: 'Paquetes' },
                 { key: 'logs', label: 'Mermas' },
               ] as const
-            ).map((item) => {
-              const active = tab === item.key;
+            ).map((s) => {
+              const active = tab === s.key;
               return (
                 <Pressable
-                  key={item.key}
-                  onPress={() => setTab(item.key)}
+                  key={s.key}
+                  onPress={() => setTab(s.key)}
                   style={[styles.segmentBtn, active && styles.segmentBtnActive]}
                 >
                   <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                    {item.label}
+                    {s.label}
                   </Text>
                 </Pressable>
               );
             })}
           </GlassSurface>
 
+          {/* Tab 1: Products */}
           {tab === 'products' ? (
             <View style={styles.list}>
-              {products.map((product) => {
-                const available = Math.max(
-                  0,
-                  product.totalQty - product.damagedQty - product.missingQty
-                );
-                return (
-                  <Card
-                    key={product.id}
-                    onPress={() => setSelectedProduct(product)}
-                  >
-                    <View style={styles.cardTop}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.productName}>{product.name}</Text>
-                        <Text style={styles.productMeta}>
-                          {product.model} · {product.category} · Buffer {product.bufferHours}h
-                        </Text>
-                      </View>
-                      <View style={styles.priceBadge}>
-                        <Text style={styles.priceText}>{formatMXN(product.dailyPrice)}</Text>
-                        <Text style={styles.priceSub}>/ 24h</Text>
-                      </View>
-                    </View>
+              <WarmInput
+                leftIcon="search"
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Buscar silla, mesa, mantel, SKU..."
+                rightAdornment={
+                  search.length > 0 ? (
+                    <Pressable onPress={() => setSearch('')} hitSlop={8}>
+                      <Icon name="close" size={15} color={Colors.textSecondary} />
+                    </Pressable>
+                  ) : null
+                }
+              />
 
-                    <View style={styles.stockGrid}>
-                      <View style={[styles.stockBox, { backgroundColor: 'rgba(240, 253, 244, 0.8)' }]}>
-                        <Text style={[styles.stockVal, { color: Colors.successDark }]}>
-                          {available}
-                        </Text>
-                        <Text style={styles.stockLabel}>Disponible</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipRow}
+              >
+                {CATEGORIES.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <Pressable
+                      key={cat}
+                      onPress={() => void handleApplyServerFilter(cat, includeInactive)}
+                      style={[styles.chip, active && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, active && styles.chipTextActive]}>{cat}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+
+              <View style={styles.toggleRow}>
+                <Text style={styles.toggleLabel}>Incluir artículos inactivos</Text>
+                <WarmSwitch
+                  value={includeInactive}
+                  accessibilityLabel="Incluir artículos inactivos"
+                  onValueChange={(v) => void handleApplyServerFilter(selectedCategory, v)}
+                />
+              </View>
+
+              {filteredProducts.length === 0 ? (
+                <EmptyState
+                  icon="inventory"
+                  title="Sin artículos coincidentes"
+                  message="Prueba con otra búsqueda o activa el catálogo completo."
+                />
+              ) : (
+                filteredProducts.map((p) => {
+                  const available = Math.max(0, p.totalQty - p.damagedQty - p.missingQty);
+                  return (
+                    <Card key={p.id} style={!p.active ? { opacity: 0.68 } : undefined}>
+                      <View style={styles.cardTop}>
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.nameRow}>
+                            <Text style={styles.productName}>{p.name}</Text>
+                            {!p.active ? (
+                              <Badge
+                                label="Inactivo"
+                                bg={Colors.surfaceSecondary}
+                                text={Colors.textSecondary}
+                                border={Colors.border}
+                              />
+                            ) : null}
+                          </View>
+                          <Text style={styles.productMeta}>
+                            {p.category} · {p.sku ? `SKU ${p.sku}` : p.model} · Buffer{' '}
+                            {p.bufferHours}h
+                          </Text>
+                        </View>
+                        <View style={styles.priceBadge}>
+                          <Text style={styles.priceText}>{formatMXN(p.dailyPrice)}</Text>
+                          <Text style={styles.priceSub}>
+                            {p.extraDayRate ? `Extra ${formatMXN(p.extraDayRate)}` : 'por 24h'}
+                          </Text>
+                        </View>
                       </View>
-                      <View style={styles.stockBox}>
-                        <Text style={styles.stockVal}>{product.totalQty}</Text>
-                        <Text style={styles.stockLabel}>Total</Text>
+
+                      {/* 4 Clear Stock Pills: Total, Disponible, Dañado (Coral), Faltante */}
+                      <View style={styles.stockGrid}>
+                        <View style={styles.stockPill}>
+                          <Text style={styles.stockVal}>{p.totalQty}</Text>
+                          <Text style={styles.stockLabel}>Total</Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.stockPill,
+                            { backgroundColor: Colors.mintSoft, borderColor: Colors.mintBorder },
+                          ]}
+                        >
+                          <Text style={[styles.stockVal, { color: Colors.mint }]}>
+                            {available}
+                          </Text>
+                          <Text style={[styles.stockLabel, { color: Colors.mint }]}>Disponible</Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.stockPill,
+                            p.damagedQty > 0 && {
+                              backgroundColor: Colors.coralSoft,
+                              borderColor: Colors.coralBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.stockVal,
+                              { color: p.damagedQty > 0 ? Colors.coralWarm : Colors.text },
+                            ]}
+                          >
+                            {p.damagedQty}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.stockLabel,
+                              { color: p.damagedQty > 0 ? Colors.coralWarm : Colors.textSecondary },
+                            ]}
+                          >
+                            Dañado
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.stockPill,
+                            p.missingQty > 0 && {
+                              backgroundColor: Colors.dangerSoft,
+                              borderColor: Colors.dangerBorder,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.stockVal,
+                              { color: p.missingQty > 0 ? Colors.dangerDark : Colors.text },
+                            ]}
+                          >
+                            {p.missingQty}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.stockLabel,
+                              { color: p.missingQty > 0 ? Colors.dangerDark : Colors.textSecondary },
+                            ]}
+                          >
+                            Faltante
+                          </Text>
+                        </View>
                       </View>
-                      <View style={[styles.stockBox, { backgroundColor: 'rgba(255, 251, 235, 0.8)' }]}>
-                        <Text style={[styles.stockVal, { color: Colors.warningDark }]}>
-                          {product.damagedQty}
-                        </Text>
-                        <Text style={styles.stockLabel}>Dañado</Text>
+
+                      <View style={styles.cardActions}>
+                        <View style={{ flex: 1 }}>
+                          <Button
+                            label="Editar"
+                            icon="edit"
+                            variant="secondary"
+                            pill
+                            size="sm"
+                            fullWidth
+                            onPress={() => openEditModal(p)}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Button
+                            label="Ajustar stock"
+                            icon="wrench"
+                            variant="primary"
+                            pill
+                            size="sm"
+                            fullWidth
+                            onPress={() => openAdjustModal(p)}
+                          />
+                        </View>
                       </View>
-                      <View style={[styles.stockBox, { backgroundColor: 'rgba(254, 242, 242, 0.8)' }]}>
-                        <Text style={[styles.stockVal, { color: Colors.dangerDark }]}>
-                          {product.missingQty}
-                        </Text>
-                        <Text style={styles.stockLabel}>Faltante</Text>
-                      </View>
-                    </View>
-                  </Card>
-                );
-              })}
+                    </Card>
+                  );
+                })
+              )}
             </View>
           ) : null}
 
+          {/* Tab 2: Packages */}
           {tab === 'packages' ? (
             <View style={styles.list}>
               {packages.map((pkg) => (
-                <Card key={pkg.id}>
+                <Card key={pkg.id} elevated>
                   <View style={styles.cardTop}>
                     <View style={{ flex: 1 }}>
+                      <Badge
+                        label="PAQUETE PROMOCIONAL"
+                        bg={Colors.primarySoft}
+                        text={Colors.lilac}
+                        border={Colors.primaryBorder}
+                        style={{ marginBottom: 6 }}
+                      />
                       <Text style={styles.productName}>{pkg.name}</Text>
                       <Text style={styles.productMeta}>{pkg.description}</Text>
                     </View>
-                    <Badge
-                      label={formatMXN(pkg.price)}
-                      bg={Colors.primarySoft}
-                      text={Colors.primaryDark}
-                      border={Colors.primaryBorder}
-                      large
-                    />
+                    <View style={styles.priceBadge}>
+                      <Text style={[styles.priceText, { color: Colors.mint }]}>
+                        {formatMXN(pkg.bundlePrice)}
+                      </Text>
+                      <Text style={styles.priceSub}>paquete</Text>
+                    </View>
                   </View>
                   <View style={styles.pkgItems}>
-                    {pkg.items.map((item) => (
-                      <View key={item.productId} style={styles.pkgItemRow}>
-                        <Icon name="checkCircle" size={16} color={Colors.successDark} />
+                    {pkg.components.map((c) => (
+                      <View key={c.productId} style={styles.pkgItemRow}>
+                        <Icon name="checkCircle" size={15} color={Colors.mint} />
                         <Text style={styles.pkgItemText}>
-                          {item.quantity} × {item.productName}
+                          {c.qty}x {c.productName}
                         </Text>
                       </View>
                     ))}
@@ -184,98 +547,164 @@ export default function AdminInventoryScreen() {
             </View>
           ) : null}
 
+          {/* Tab 3: Damage & Inventory Logs */}
           {tab === 'logs' ? (
             <View style={styles.list}>
-              {inventoryLogs.map((log) => {
-                const isPositive = log.quantityDelta > 0;
-                const badgeColor =
-                  log.type === 'damage'
-                    ? { bg: Colors.warningSoft, text: Colors.warningDark, border: Colors.warningBorder, label: 'Daño' }
-                    : log.type === 'missing'
-                      ? { bg: Colors.dangerSoft, text: Colors.dangerDark, border: Colors.dangerBorder, label: 'Faltante' }
-                      : { bg: Colors.successSoft, text: Colors.successDark, border: Colors.successBorder, label: 'Reparación' };
-                return (
-                  <Card key={log.id}>
-                    <View style={styles.cardTop}>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.logTop}>
-                          <Badge {...badgeColor} />
-                          {log.orderFolio ? (
-                            <Text style={styles.logFolio}>{log.orderFolio}</Text>
-                          ) : null}
+              {inventoryLogs.length === 0 ? (
+                <EmptyState
+                  icon="checklist"
+                  title="Sin movimientos recientes"
+                  message="Los ajustes de inventario y mermas en ruta aparecerán aquí."
+                />
+              ) : (
+                inventoryLogs.map((log) => {
+                  const badge =
+                    log.type === 'damage'
+                      ? {
+                          label: 'Daño',
+                          bg: Colors.coralSoft,
+                          text: Colors.coralWarm,
+                          border: Colors.coralBorder,
+                        }
+                      : log.type === 'missing'
+                        ? {
+                            label: 'Faltante',
+                            bg: Colors.dangerSoft,
+                            text: Colors.dangerDark,
+                            border: Colors.dangerBorder,
+                          }
+                        : {
+                            label: 'Ingreso / Reparación',
+                            bg: Colors.mintSoft,
+                            text: Colors.mint,
+                            border: Colors.mintBorder,
+                          };
+                  return (
+                    <Card key={log.id}>
+                      <View style={styles.cardTop}>
+                        <View style={{ flex: 1, gap: 4 }}>
+                          <View style={styles.logTop}>
+                            <Badge {...badge} />
+                            {log.orderFolio ? (
+                              <Text style={styles.logFolio}>{log.orderFolio}</Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.productName}>{log.productName}</Text>
+                          <Text style={styles.productMeta}>{log.reason}</Text>
                         </View>
-                        <Text style={[styles.productName, { marginTop: 6 }]}>
-                          {log.productName}
+                        <Text
+                          style={[
+                            styles.delta,
+                            {
+                              color:
+                                log.quantityDelta >= 0 ? Colors.mint : Colors.coralStrong,
+                            },
+                          ]}
+                        >
+                          {log.quantityDelta >= 0 ? `+${log.quantityDelta}` : log.quantityDelta}
                         </Text>
                       </View>
-                      <Text
-                        style={[
-                          styles.delta,
-                          { color: isPositive ? Colors.successDark : Colors.dangerDark },
-                        ]}
-                      >
-                        {isPositive ? `+${log.quantityDelta}` : log.quantityDelta}
-                      </Text>
-                    </View>
-                    <Text style={styles.productMeta}>{log.reason}</Text>
-                    <View style={styles.logFooter}>
-                      <Text style={styles.logAuthor}>
-                        {log.authorName} · {log.createdAt}
-                      </Text>
-                      {log.hasEvidence ? (
-                        <View style={styles.evidenceTag}>
-                          <Icon name="camera" size={13} color={Colors.primary} />
-                          <Text style={styles.evidenceTagText}>Con evidencia</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </Card>
-                );
-              })}
+                      <View style={styles.logFooter}>
+                        <Text style={styles.logAuthor}>
+                          {log.authorName} · {log.createdAt}
+                        </Text>
+                        {log.hasEvidence ? (
+                          <View style={styles.evidenceTag}>
+                            <Icon name="camera" size={14} color={Colors.sky} />
+                            <Text style={styles.evidenceTagText}>Con evidencia</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    </Card>
+                  );
+                })
+              )}
             </View>
           ) : null}
         </ScrollView>
 
-        {/* Adjust Stock Modal */}
+        {/* Structured Inventory Adjust Modal */}
         <ModalSheet
-          visible={Boolean(liveSelected)}
-          title={liveSelected?.name ?? ''}
+          visible={Boolean(liveAdjustProduct)}
+          title="Ajuste de inventario"
           subtitle={
-            liveSelected ? `Modelo ${liveSelected.model} · Ajuste rápido de inventario` : ''
+            liveAdjustProduct
+              ? `${liveAdjustProduct.name} · Físico ${liveAdjustProduct.totalQty} · Dañados ${liveAdjustProduct.damagedQty} · Faltantes ${liveAdjustProduct.missingQty}`
+              : ''
           }
-          onClose={() => setSelectedProduct(null)}
+          onClose={() => setAdjustProduct(null)}
         >
-          {liveSelected ? (
+          {liveAdjustProduct ? (
             <View style={{ gap: Spacing.md }}>
-              {(
-                [
-                  { field: 'totalQty', label: 'Total físico en bodega', value: liveSelected.totalQty },
-                  { field: 'damagedQty', label: 'Unidades dañadas', value: liveSelected.damagedQty },
-                  { field: 'missingQty', label: 'Unidades faltantes', value: liveSelected.missingQty },
-                ] as const
-              ).map((row) => (
-                <View key={row.field} style={styles.adjustRow}>
-                  <Text style={styles.adjustLabel}>{row.label}</Text>
-                  <View style={styles.stepper}>
+              <Text style={styles.formLabel}>Tipo de ajuste</Text>
+              <View style={styles.adjustGrid}>
+                {ADJUST_TYPES.map((opt) => {
+                  const active = adjustType === opt.type;
+                  return (
                     <Pressable
-                      onPress={() => adjustProductStock(liveSelected.id, row.field, -1)}
-                      style={styles.stepBtn}
+                      key={opt.type}
+                      onPress={() => setAdjustType(opt.type)}
+                      style={[
+                        styles.adjustChoice,
+                        active && { borderColor: opt.border, backgroundColor: opt.bg },
+                      ]}
                     >
-                      <Icon name="minus" size={18} color={Colors.text} />
+                      <Text style={[styles.adjustChoiceTitle, active && { color: opt.color }]}>
+                        {opt.label}
+                      </Text>
+                      <Text style={styles.adjustChoiceDesc}>{opt.desc}</Text>
                     </Pressable>
-                    <Text style={styles.stepVal}>{row.value}</Text>
-                    <Pressable
-                      onPress={() => adjustProductStock(liveSelected.id, row.field, 1)}
-                      style={styles.stepBtn}
-                    >
-                      <Icon name="plus" size={18} color={Colors.text} />
-                    </Pressable>
-                  </View>
+                  );
+                })}
+              </View>
+
+              <View style={styles.adjustRow}>
+                <Text style={styles.adjustLabel}>Cantidad ({'>'} 0)</Text>
+                <View style={styles.stepper}>
+                  <Pressable
+                    onPress={() => setAdjustQty((q) => Math.max(1, q - 1))}
+                    style={styles.stepBtn}
+                  >
+                    <Icon name="minus" size={16} color={Colors.text} />
+                  </Pressable>
+                  <Text style={styles.stepVal}>{adjustQty}</Text>
+                  <Pressable onPress={() => setAdjustQty((q) => q + 1)} style={styles.stepBtn}>
+                    <Icon name="plus" size={16} color={Colors.text} />
+                  </Pressable>
                 </View>
-              ))}
+              </View>
+
+              <WarmInput
+                label="Notas / Motivo"
+                placeholder="Ej. Reparación de soldadura en taller..."
+                value={adjustNotes}
+                onChangeText={setAdjustNotes}
+              />
+
               <Button
-                label="Listo"
-                onPress={() => setSelectedProduct(null)}
+                label={
+                  uploadingPhoto
+                    ? 'Subiendo foto...'
+                    : adjustFileKey
+                      ? 'Evidencia adjuntada (Cambiar)'
+                      : 'Adjuntar foto de evidencia'
+                }
+                icon={adjustFileKey ? 'checkCircle' : 'camera'}
+                variant="secondary"
+                pill
+                loading={uploadingPhoto}
+                onPress={handleCaptureAdjustPhoto}
+              />
+
+              {adjustError ? <Text style={styles.errorText}>{adjustError}</Text> : null}
+
+              <Button
+                label={adjustSaving ? 'Aplicando ajuste...' : 'Guardar ajuste'}
+                icon="check"
+                variant="primary"
+                pill
+                loading={adjustSaving}
+                onPress={handleSubmitAdjust}
                 fullWidth
                 size="lg"
               />
@@ -283,59 +712,109 @@ export default function AdminInventoryScreen() {
           ) : null}
         </ModalSheet>
 
-        {/* Add Product Modal */}
+        {/* Create / Edit Product Modal */}
         <ModalSheet
-          visible={showAddModal}
-          title="Nuevo artículo"
-          subtitle="Alta simulada en el catálogo local"
-          onClose={() => setShowAddModal(false)}
+          visible={productModalOpen}
+          title={editingProduct ? 'Editar artículo' : 'Nuevo artículo'}
+          subtitle={
+            editingProduct
+              ? `Actualizando ${editingProduct.name}`
+              : 'Alta de artículo en catálogo'
+          }
+          onClose={() => setProductModalOpen(false)}
         >
-          <View style={styles.formField}>
-            <Text style={styles.formLabel}>Nombre del artículo</Text>
-            <TextInput
-              style={styles.formInput}
-              placeholder="Ej. Silla Crossback Nogal"
-              value={newName}
-              onChangeText={setNewName}
-              placeholderTextColor={Colors.textMuted}
-            />
-          </View>
-          <View style={styles.formField}>
-            <Text style={styles.formLabel}>Modelo / SKU</Text>
-            <TextInput
-              style={styles.formInput}
-              placeholder="Ej. CB-NG01"
-              value={newModel}
-              onChangeText={setNewModel}
-              placeholderTextColor={Colors.textMuted}
-            />
-          </View>
+          <WarmInput
+            label="Nombre del artículo"
+            placeholder="Ej. Silla Crossback Nogal"
+            value={formName}
+            onChangeText={setFormName}
+          />
+
           <View style={{ flexDirection: 'row', gap: Spacing.md }}>
-            <View style={[styles.formField, { flex: 1 }]}>
-              <Text style={styles.formLabel}>Cantidad total</Text>
-              <TextInput
-                style={styles.formInput}
-                keyboardType="number-pad"
-                value={newQty}
-                onChangeText={setNewQty}
-              />
-            </View>
-            <View style={[styles.formField, { flex: 1 }]}>
-              <Text style={styles.formLabel}>Tarifa / 24h (MXN)</Text>
-              <TextInput
-                style={styles.formInput}
-                keyboardType="number-pad"
-                value={newPrice}
-                onChangeText={setNewPrice}
-              />
-            </View>
+            <WarmInput
+              containerStyle={{ flex: 1 }}
+              label="SKU"
+              placeholder="CB-NG01"
+              value={formSku}
+              onChangeText={setFormSku}
+            />
+            <WarmInput
+              containerStyle={{ flex: 1 }}
+              label="Categoría"
+              placeholder="Sillas"
+              value={formCategory}
+              onChangeText={setFormCategory}
+            />
           </View>
+
+          <WarmInput
+            label="Descripción"
+            placeholder="Material, dimensiones o detalle..."
+            value={formDesc}
+            onChangeText={setFormDesc}
+          />
+
+          <View style={{ flexDirection: 'row', gap: Spacing.md }}>
+            <WarmInput
+              containerStyle={{ flex: 1 }}
+              label="Stock total"
+              keyboardType="number-pad"
+              value={formQty}
+              onChangeText={setFormQty}
+            />
+            <WarmInput
+              containerStyle={{ flex: 1 }}
+              label="Tarifa 24h (MXN)"
+              keyboardType="decimal-pad"
+              value={formPrice}
+              onChangeText={setFormPrice}
+            />
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: Spacing.md }}>
+            <WarmInput
+              containerStyle={{ flex: 1 }}
+              label="Día extra (MXN)"
+              keyboardType="decimal-pad"
+              value={formExtraPrice}
+              onChangeText={setFormExtraPrice}
+              placeholder="Opcional"
+            />
+            <WarmInput
+              containerStyle={{ flex: 1 }}
+              label="Buffer (horas)"
+              keyboardType="number-pad"
+              value={formBufferHours}
+              onChangeText={setFormBufferHours}
+            />
+          </View>
+
+          <View style={styles.toggleRow}>
+            <Text style={styles.toggleLabel}>Artículo activo para cotizaciones</Text>
+            <WarmSwitch
+              value={formActive}
+              accessibilityLabel="Artículo activo para cotizaciones"
+              onValueChange={setFormActive}
+            />
+          </View>
+
+          {productError ? <Text style={styles.errorText}>{productError}</Text> : null}
+
           <Button
-            label="Guardar artículo"
-            onPress={handleCreateProduct}
+            label={
+              savingProduct
+                ? 'Guardando...'
+                : editingProduct
+                  ? 'Actualizar artículo'
+                  : 'Crear artículo'
+            }
+            variant="brand"
+            pill
+            onPress={handleSaveProduct}
+            loading={savingProduct}
             fullWidth
             size="lg"
-            disabled={!newName.trim()}
+            disabled={!formName.trim() || savingProduct}
           />
         </ModalSheet>
       </SafeAreaView>
@@ -349,8 +828,8 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: Spacing.lg,
-    paddingBottom: 112,
-    gap: Spacing.md,
+    paddingBottom: 116,
+    gap: Spacing.md + 2,
   },
   header: {
     flexDirection: 'row',
@@ -359,14 +838,10 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: Colors.text,
-    letterSpacing: -0.5,
+    ...Typography.pageTitle,
   },
   subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
+    ...Typography.caption,
   },
   segmentWrap: {
     flexDirection: 'row',
@@ -376,21 +851,55 @@ const styles = StyleSheet.create({
   segmentBtn: {
     flex: 1,
     paddingVertical: 9,
-    borderRadius: Radii.md,
+    borderRadius: Radii.pill,
     alignItems: 'center',
   },
   segmentBtnActive: {
-    backgroundColor: Colors.glassSurfaceStrong,
-    ...Shadow.card,
+    backgroundColor: '#F7F7F8',
   },
   segmentText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.textSecondary,
   },
   segmentTextActive: {
-    color: Colors.text,
-    fontWeight: '800',
+    color: '#0A0A0A',
+    fontWeight: '700',
+  },
+  chipRow: {
+    gap: Spacing.xs + 2,
+    paddingVertical: 2,
+  },
+  chip: {
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.md + 2,
+    paddingVertical: 7,
+    backgroundColor: Colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  chipActive: {
+    backgroundColor: '#F7F7F8',
+    borderColor: '#F7F7F8',
+  },
+  chipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  chipTextActive: {
+    color: '#0A0A0A',
+    fontWeight: '700',
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  toggleLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textSecondary,
   },
   list: {
     gap: Spacing.md,
@@ -401,13 +910,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.md,
   },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    flexWrap: 'wrap',
+  },
   productName: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
     color: Colors.text,
   },
   productMeta: {
-    fontSize: 13,
+    fontSize: 12,
     color: Colors.textSecondary,
     marginTop: 2,
   },
@@ -415,45 +930,53 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   priceText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: Colors.primaryDark,
+    ...Typography.numeric,
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.text,
   },
   priceSub: {
+    ...Typography.numeric,
     fontSize: 11,
-    color: Colors.textMuted,
-    fontWeight: '600',
+    color: Colors.textSecondary,
+    fontWeight: '500',
   },
   stockGrid: {
     flexDirection: 'row',
-    gap: Spacing.sm,
+    gap: Spacing.xs + 2,
     marginTop: 4,
   },
-  stockBox: {
+  stockPill: {
     flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.58)',
+    backgroundColor: Colors.surfaceSecondary,
     borderRadius: Radii.md,
-    paddingVertical: Spacing.sm + 2,
+    paddingVertical: Spacing.sm + 1,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.border,
   },
   stockVal: {
-    fontSize: 17,
-    fontWeight: '900',
+    ...Typography.numeric,
+    fontSize: 16,
+    fontWeight: '700',
     color: Colors.text,
   },
   stockLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
     color: Colors.textSecondary,
     marginTop: 1,
+  },
+  cardActions: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+    marginTop: 4,
   },
   pkgItems: {
     gap: 6,
     paddingTop: Spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(148, 163, 184, 0.22)',
+    borderTopColor: Colors.borderSubtle,
   },
   pkgItemRow: {
     flexDirection: 'row',
@@ -461,7 +984,7 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   pkgItemText: {
-    fontSize: 14,
+    fontSize: 13,
     color: Colors.text,
     fontWeight: '600',
   },
@@ -471,25 +994,27 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   logFolio: {
+    ...Typography.numeric,
     fontSize: 12,
-    fontWeight: '800',
-    color: Colors.textMuted,
+    fontWeight: '600',
+    color: Colors.textSecondary,
   },
   delta: {
-    fontSize: 20,
-    fontWeight: '900',
+    ...Typography.numeric,
+    fontSize: 18,
+    fontWeight: '700',
   },
   logFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: 1,
-    borderTopColor: 'rgba(148, 163, 184, 0.22)',
+    borderTopColor: Colors.borderSubtle,
     paddingTop: Spacing.sm,
   },
   logAuthor: {
     fontSize: 12,
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
   },
   evidenceTag: {
     flexDirection: 'row',
@@ -498,8 +1023,31 @@ const styles = StyleSheet.create({
   },
   evidenceTagText: {
     fontSize: 12,
+    fontWeight: '600',
+    color: Colors.sky,
+  },
+  adjustGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+  },
+  adjustChoice: {
+    width: '48%',
+    padding: Spacing.md,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  adjustChoiceTitle: {
+    fontSize: 13,
     fontWeight: '700',
-    color: Colors.primary,
+    color: Colors.text,
+  },
+  adjustChoiceDesc: {
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
   },
   adjustRow: {
     flexDirection: 'row',
@@ -507,11 +1055,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: Spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(148, 163, 184, 0.22)',
+    borderBottomColor: Colors.borderSubtle,
   },
   adjustLabel: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.text,
     flex: 1,
   },
@@ -523,36 +1071,29 @@ const styles = StyleSheet.create({
   stepBtn: {
     width: 38,
     height: 38,
-    borderRadius: Radii.sm + 2,
-    backgroundColor: Colors.glassSurfaceStrong,
+    borderRadius: 19,
+    backgroundColor: Colors.surface,
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepVal: {
-    fontSize: 18,
-    fontWeight: '900',
+    ...Typography.numeric,
+    fontSize: 16,
+    fontWeight: '700',
     color: Colors.text,
-    minWidth: 36,
+    minWidth: 32,
     textAlign: 'center',
   },
-  formField: {
-    gap: 6,
-  },
   formLabel: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
     color: Colors.textSecondary,
   },
-  formInput: {
-    backgroundColor: 'rgba(255, 255, 255, 0.78)',
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-    borderRadius: Radii.md,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm + 2,
-    fontSize: 15,
-    color: Colors.text,
+  errorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.dangerDark,
   },
 });

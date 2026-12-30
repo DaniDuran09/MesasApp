@@ -1,17 +1,15 @@
-import React, { useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
   Alert,
+  Image,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AmbientBackground } from '@/components/AmbientBackground';
 import { Button } from '@/components/Button';
@@ -20,14 +18,15 @@ import { ConnectivityBanner } from '@/components/ConnectivityBanner';
 import { Icon } from '@/components/Icon';
 import { EmptyState, ModalSheet } from '@/components/ModalSheet';
 import { Badge, FulfillmentStatusBadge } from '@/components/StatusBadge';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import { WarmInput } from '@/components/WarmInput';
+import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
+import { captureAndCompressPhoto } from '@/services/mediaService';
+import { ApiClientError, type EvidenceType, type SupportedImageMimeType } from '@/types/api';
 
 export default function EmployeeRouteDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, orderId } = useLocalSearchParams<{ id: string; orderId?: string }>();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const topOffset = Platform.OS === 'ios' ? Spacing.md : insets.top + 56 + Spacing.md;
   const {
     fulfillments,
     isOnline,
@@ -35,23 +34,36 @@ export default function EmployeeRouteDetailScreen() {
     updateChecklistQty,
     startLoading,
     startRoute,
-    addSimulatedEvidence,
+    startPickup,
+    addPhotoEvidence,
     captureSignature,
     finishDelivery,
     addDamageReport,
     finishPickupReport,
   } = useApp();
 
-  const route = fulfillments.find((f) => f.id === id);
+  const route =
+    fulfillments.find((f) => f.id === id) ??
+    (orderId ? fulfillments.find((f) => f.orderId === orderId) : undefined);
 
   const [signatureModal, setSignatureModal] = useState(false);
   const [signedBy, setSignedBy] = useState(route?.customerName ?? '');
+
+  const [photoPickerType, setPhotoPickerType] = useState<EvidenceType | null>(null);
+  const [capturingPhoto, setCapturingPhoto] = useState(false);
+
   const [damageModal, setDamageModal] = useState(false);
   const [damageKind, setDamageKind] = useState<'damaged' | 'missing'>('damaged');
-  const [damageProductId, setDamageProductId] = useState('');
+  const [damageProductId, setDamageProductId] = useState(
+    route?.pickupChecklist[0]?.productId ?? ''
+  );
   const [damageQty, setDamageQty] = useState(1);
   const [damageNotes, setDamageNotes] = useState('');
-  const [damageHasPhoto, setDamageHasPhoto] = useState(true);
+  const [damagePhotoUri, setDamagePhotoUri] = useState<string | undefined>(undefined);
+  const [damageMimeType, setDamageMimeType] = useState<SupportedImageMimeType>('image/jpeg');
+
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   if (!route) {
     return (
@@ -59,96 +71,185 @@ export default function EmployeeRouteDetailScreen() {
         <View style={styles.screen}>
           <EmptyState
             icon="route"
-            title="Servicio no encontrado"
-            message="No se encontró la hoja de ruta solicitada."
+            title="Ruta no encontrada"
+            message="La ruta seleccionada ya no está asignada a tu hoja."
           />
+          <View style={{ paddingHorizontal: Spacing.lg }}>
+            <Button label="Volver" pill onPress={() => router.back()} variant="secondary" />
+          </View>
         </View>
       </AmbientBackground>
     );
   }
 
-  const allLoadingDone =
-    route.loadingChecklist.length === 0 || route.loadingChecklist.every((c) => c.done);
-  const allDeliveryDone =
-    route.deliveryChecklist.length === 0 || route.deliveryChecklist.every((c) => c.done);
+  const allLoadingDone = route.loadingChecklist.every((i) => i.done);
   const deliveryPhotos = route.evidences.filter((e) => e.type === 'delivery');
   const pickupPhotos = route.evidences.filter((e) => e.type === 'pickup');
+
+  const runAsync = async (fn: () => Promise<void>) => {
+    setActionError(null);
+    setSubmitting(true);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? `${err.message} (${err.code})` : 'No se pudo ejecutar.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCaptureEvidence = async (source: 'camera' | 'library' | 'demo') => {
+    if (!photoPickerType) return;
+    const evType = photoPickerType;
+    setCapturingPhoto(true);
+    setActionError(null);
+    try {
+      if (source === 'demo') {
+        const count =
+          evType === 'delivery' ? deliveryPhotos.length + 1 : pickupPhotos.length + 1;
+        await addPhotoEvidence(route.id, evType, {
+          label:
+            evType === 'delivery'
+              ? `Foto montaje / entrega #${count}`
+              : `Foto recolección #${count}`,
+          notes: isOnline
+            ? 'Encolada para subida 3 pasos Presigned S3'
+            : 'Guardada en Outbox SQLite local',
+        });
+        setPhotoPickerType(null);
+        return;
+      }
+
+      const photo = await captureAndCompressPhoto(source);
+      if (!photo) {
+        setCapturingPhoto(false);
+        return;
+      }
+
+      const count =
+        evType === 'delivery' ? deliveryPhotos.length + 1 : pickupPhotos.length + 1;
+      await addPhotoEvidence(route.id, evType, {
+        label:
+          evType === 'delivery'
+            ? `Foto entrega #${count} (${photo.width}x${photo.height})`
+            : `Foto recolección #${count} (${photo.width}x${photo.height})`,
+        notes: isOnline
+          ? 'Comprimida JPEG 1280px · Subiendo vía Presigned URL'
+          : 'Comprimida JPEG 1280px · En cola offline SQLite',
+        localPhotoUri: photo.uri,
+        mimeType: photo.mimeType,
+      });
+      setPhotoPickerType(null);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : 'No se pudo capturar la imagen.'
+      );
+    } finally {
+      setCapturingPhoto(false);
+    }
+  };
 
   const openDamageModal = () => {
     setDamageProductId(route.pickupChecklist[0]?.productId ?? '');
     setDamageQty(1);
     setDamageNotes('');
-    setDamageHasPhoto(true);
-    setDamageKind('damaged');
+    setDamagePhotoUri(undefined);
     setDamageModal(true);
   };
 
-  const handleSaveDamage = () => {
-    const selected = route.pickupChecklist.find((c) => c.productId === damageProductId);
-    if (!selected) return;
-    addDamageReport(route.id, {
-      productId: selected.productId,
-      productName: selected.name,
-      kind: damageKind,
-      quantity: damageQty,
-      notes:
-        damageNotes.trim() ||
-        (damageKind === 'damaged'
-          ? 'Daño detectado durante revisión en sitio.'
-          : 'Faltante detectado en conteo final.'),
-      hasPhoto: damageHasPhoto,
-    });
-    if (damageHasPhoto) {
-      addSimulatedEvidence(
-        route.id,
-        'damage',
-        `Evidencia ${damageKind === 'damaged' ? 'daño' : 'faltante'}: ${damageQty} ${selected.name}`,
-        damageNotes.trim() || undefined
+  const handleCaptureDamagePhoto = async (source: 'camera' | 'library') => {
+    setCapturingPhoto(true);
+    try {
+      const photo = await captureAndCompressPhoto(source);
+      if (photo) {
+        setDamagePhotoUri(photo.uri);
+        setDamageMimeType(photo.mimeType);
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError ? err.message : 'Permiso de cámara o galería denegado.'
       );
+    } finally {
+      setCapturingPhoto(false);
     }
-    setDamageModal(false);
+  };
+
+  const handleSaveDamage = async () => {
+    const prod = route.pickupChecklist.find((i) => i.productId === damageProductId);
+    if (!prod) return;
+    await runAsync(async () => {
+      await addDamageReport(route.id, {
+        productId: prod.productId,
+        productName: prod.name,
+        kind: damageKind,
+        quantity: damageQty,
+        notes: damageNotes.trim() || 'Reportado en sitio durante recolección.',
+        hasPhoto: Boolean(damagePhotoUri),
+        localPhotoUri: damagePhotoUri,
+        mimeType: damageMimeType,
+      });
+      setDamageModal(false);
+    });
   };
 
   return (
     <AmbientBackground variant="field">
       <View style={styles.screen}>
-        <Stack.Screen options={{ title: `Servicio ${route.orderFolio}` }} />
-
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={[styles.content, { paddingTop: topOffset }]}
+          contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
           <ConnectivityBanner onOpenOutbox={() => router.push('/employee/outbox')} />
 
-          {/* High-contrast service header */}
-          <Card highContrast elevated>
+          {actionError ? (
+            <Card style={{ borderColor: Colors.dangerBorder, backgroundColor: Colors.dangerSoft }}>
+              <Text style={[styles.stepTitle, { color: Colors.dangerDark, fontSize: 14 }]}>
+                {actionError}
+              </Text>
+            </Card>
+          ) : null}
+
+          {/* Service Glass Header */}
+          <Card highContrast borderRadius={Radii.xl}>
             <View style={styles.rowBetween}>
-              <Text style={styles.folio}>Pedido {route.orderFolio}</Text>
+              <Badge
+                label={`${route.scheduledTimeLabel} · #${route.orderFolio}`}
+                bg={Colors.skySoft}
+                text={Colors.sky}
+                border={Colors.skyBorder}
+                large
+              />
               <FulfillmentStatusBadge status={route.status} large />
             </View>
             <Text style={styles.customerName}>{route.customerName}</Text>
-            <Text style={styles.address}>{route.eventAddress}</Text>
+            <Text style={styles.address}>
+              {route.eventAddress} · {route.zoneName}
+            </Text>
+
             <View style={styles.rowBtns}>
               <View style={{ flex: 1 }}>
                 <Button
-                  label="Navegar"
+                  label="Abrir Maps"
                   icon="directions"
                   variant="secondary"
-                  fullWidth
-                  onPress={() =>
-                    Linking.openURL(
-                      `https://www.google.com/maps/search/?api=1&query=${route.lat},${route.lng}`
-                    ).catch(() => Alert.alert('Dirección', route.eventAddress))
-                  }
+                  pill
+                  onPress={() => {
+                    const url = `https://www.google.com/maps/search/?api=1&query=${route.lat},${route.lng}`;
+                    Linking.openURL(url).catch(() =>
+                      Alert.alert('Dirección', route.eventAddress)
+                    );
+                  }}
                 />
               </View>
               <View style={{ flex: 1 }}>
                 <Button
-                  label="Llamar"
+                  label="Llamar cliente"
                   icon="phone"
                   variant="secondary"
-                  fullWidth
+                  pill
                   onPress={() =>
                     Linking.openURL(`tel:${route.customerPhone}`).catch(() =>
                       Alert.alert('Teléfono', route.customerPhone)
@@ -159,13 +260,36 @@ export default function EmployeeRouteDetailScreen() {
             </View>
           </Card>
 
-          {/* PHASE 1: LOADING (assigned -> loading -> in_route) */}
+          {/* PHASE 1: WAREHOUSE LOADING */}
           {route.status === 'assigned' || route.status === 'loading' ? (
             <Card highContrast>
-              <Text style={styles.stepTitle}>1. Checklist de carga en bodega</Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.stepTitle}>Fase 1 · Carga en bodega</Text>
+                <Badge
+                  label={`${route.loadingChecklist.filter((i) => i.done).length}/${route.loadingChecklist.length}`}
+                  bg={Colors.skySoft}
+                  text={Colors.sky}
+                  border={Colors.skyBorder}
+                  large
+                />
+              </View>
+
               <Text style={styles.stepHint}>
-                Toca cada artículo conforme lo subas al vehículo.
+                Toca cada artículo para confirmar las piezas cargadas en tu unidad.
               </Text>
+
+              {route.status === 'assigned' ? (
+                <Button
+                  label="EMPEZAR CARGA"
+                  icon="warehouse"
+                  variant="brand"
+                  pill
+                  size="lg"
+                  fullWidth
+                  loading={submitting}
+                  onPress={() => void runAsync(() => startLoading(route.id))}
+                />
+              ) : null}
 
               <View style={styles.checklist}>
                 {route.loadingChecklist.map((item) => (
@@ -175,54 +299,49 @@ export default function EmployeeRouteDetailScreen() {
                     style={[styles.checkRow, item.done && styles.checkRowDone]}
                   >
                     <View style={[styles.checkBox, item.done && styles.checkBoxDone]}>
-                      {item.done ? (
-                        <Icon name="check" size={20} color={Colors.textInverse} />
-                      ) : null}
+                      {item.done ? <Icon name="check" size={18} color="#061A11" /> : null}
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.checkName, item.done && styles.checkNameDone]}>
                         {item.name}
                       </Text>
-                      <Text style={styles.checkQty}>Cantidad: {item.expectedQty} pzas</Text>
+                      <Text style={styles.checkQty}>Cantidad esperada: {item.expectedQty}</Text>
                     </View>
                   </Pressable>
                 ))}
               </View>
 
-              {route.status === 'assigned' ? (
+              {route.status === 'loading' ? (
                 <Button
-                  label="Iniciar carga en bodega"
-                  icon="warehouse"
-                  size="lg"
-                  fullWidth
-                  onPress={() => startLoading(route.id)}
-                />
-              ) : (
-                <Button
-                  label={
-                    allLoadingDone
-                      ? 'Confirmar carga y salir a ruta'
-                      : 'Marca todos los artículos'
-                  }
+                  label="CARGA COMPLETA · SALIR A RUTA"
                   icon="truck"
                   variant="success"
+                  pill
                   size="lg"
                   fullWidth
-                  disabled={!allLoadingDone}
-                  onPress={() => startRoute(route.id)}
+                  loading={submitting}
+                  disabled={!allLoadingDone || submitting}
+                  onPress={() => void runAsync(() => startRoute(route.id))}
                 />
-              )}
+              ) : null}
             </Card>
           ) : null}
 
-          {/* PHASE 2: DELIVERY (in_route -> delivered) */}
+          {/* PHASE 2: ON-SITE DELIVERY */}
           {route.status === 'in_route' ? (
             <>
               <Card highContrast>
-                <Text style={styles.stepTitle}>2. Checklist de entrega al cliente</Text>
-                <Text style={styles.stepHint}>
-                  Verifica cada artículo entregado en el domicilio.
-                </Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.stepTitle}>Fase 2 · Entrega en sitio</Text>
+                  <Badge
+                    label={`${route.deliveryChecklist.filter((i) => i.done).length}/${route.deliveryChecklist.length}`}
+                    bg={Colors.skySoft}
+                    text={Colors.sky}
+                    border={Colors.skyBorder}
+                    large
+                  />
+                </View>
+
                 <View style={styles.checklist}>
                   {route.deliveryChecklist.map((item) => (
                     <Pressable
@@ -231,9 +350,7 @@ export default function EmployeeRouteDetailScreen() {
                       style={[styles.checkRow, item.done && styles.checkRowDone]}
                     >
                       <View style={[styles.checkBox, item.done && styles.checkBoxDone]}>
-                        {item.done ? (
-                          <Icon name="check" size={20} color={Colors.textInverse} />
-                        ) : null}
+                        {item.done ? <Icon name="check" size={18} color="#061A11" /> : null}
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.checkName, item.done && styles.checkNameDone]}>
@@ -247,36 +364,24 @@ export default function EmployeeRouteDetailScreen() {
               </Card>
 
               <Card highContrast>
-                <Text style={styles.stepTitle}>3. Evidencia fotográfica y firma</Text>
-                <Text style={styles.stepHint}>
-                  {isOnline
-                    ? 'Las fotos se subirán vía Presigned URL (simulado).'
-                    : 'Modo Offline activo: las fotos y la entrega se guardarán en tu Outbox local.'}
-                </Text>
-
+                <Text style={styles.stepTitle}>Evidencia fotográfica y firma</Text>
                 <Button
-                  label="Foto de entrega (simulada)"
+                  label="Tomar o elegir foto de entrega"
                   icon="camera"
-                  variant="secondary"
+                  variant="brand"
+                  pill
                   size="lg"
                   fullWidth
-                  onPress={() =>
-                    addSimulatedEvidence(
-                      route.id,
-                      'delivery',
-                      `Foto entrega #${deliveryPhotos.length + 1}`,
-                      isOnline ? 'Lista para Presigned URL' : 'Guardada localmente en Outbox'
-                    )
-                  }
+                  onPress={() => setPhotoPickerType('delivery')}
                 />
 
                 {deliveryPhotos.length > 0 ? (
                   <View style={styles.evidenceList}>
                     {deliveryPhotos.map((ev) => (
                       <View key={ev.id} style={styles.evidencePill}>
-                        <Icon name="checkCircle" size={18} color={Colors.successDark} />
+                        <Icon name="checkCircle" size={17} color={Colors.mint} />
                         <Text style={styles.evidencePillText}>
-                          {ev.label} {ev.localOnly ? '(Offline)' : ''}
+                          {ev.label} {ev.localOnly ? '(Cola offline)' : ''}
                         </Text>
                       </View>
                     ))}
@@ -286,41 +391,82 @@ export default function EmployeeRouteDetailScreen() {
                 <Button
                   label={
                     route.hasSignature
-                      ? `Firmado por ${route.signedBy}`
+                      ? `Firmado por: ${route.signedBy}`
                       : 'Capturar firma del cliente'
                   }
                   icon="signature"
                   variant={route.hasSignature ? 'success' : 'secondary'}
+                  pill
                   size="lg"
                   fullWidth
-                  onPress={() => setSignatureModal(true)}
+                  onPress={() => {
+                    setSignedBy(route.customerName);
+                    setSignatureModal(true);
+                  }}
                 />
 
                 <Button
-                  label={isOnline ? 'FINALIZAR ENTREGA' : 'FINALIZAR ENTREGA (OFFLINE)'}
+                  label="FINALIZAR ENTREGA"
                   icon="checkCircle"
                   variant="success"
+                  pill
                   size="lg"
                   fullWidth
-                  disabled={!allDeliveryDone}
-                  onPress={() => finishDelivery(route.id)}
+                  loading={submitting}
+                  onPress={() => void runAsync(() => finishDelivery(route.id))}
                 />
               </Card>
             </>
           ) : null}
 
-          {/* PHASE 3: PICKUP (in_pickup -> completed) */}
+          {/* PHASE 2.5: DELIVERED -> START PICKUP */}
+          {route.status === 'delivered' ? (
+            <Card highContrast style={{ borderColor: Colors.coralBorder }}>
+              <View style={styles.doneBanner}>
+                <Icon name="checkCircle" size={30} color={Colors.mint} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.doneTitle}>Entrega registrada con éxito</Text>
+                  <Text style={styles.stepHint}>
+                    Cuando regreses por el mobiliario al término del evento, inicia la fase de
+                    recolección en sitio.
+                  </Text>
+                </View>
+              </View>
+              <Button
+                label="INICIAR RECOLECCIÓN"
+                icon="truck"
+                variant="warning"
+                pill
+                size="lg"
+                fullWidth
+                loading={submitting}
+                onPress={() => void runAsync(() => startPickup(route.id))}
+              />
+              <Button
+                label="Volver a hoja de ruta"
+                icon="back"
+                variant="secondary"
+                pill
+                size="lg"
+                fullWidth
+                onPress={() => router.back()}
+              />
+            </Card>
+          ) : null}
+
+          {/* PHASE 3: PICKUP & DAMAGE REPORTING */}
           {route.status === 'in_pickup' ? (
             <>
               <Card highContrast>
-                <Text style={styles.stepTitle}>Auditoría de recolección</Text>
+                <Text style={styles.stepTitle}>Fase 3 · Conteo de recolección</Text>
                 <Text style={styles.stepHint}>
-                  Ajusta el conteo físico recuperado y marca cada línea verificada.
+                  Ajusta las piezas recuperadas en buen estado. Si falta o se dañó mobiliario,
+                  repórtalo abajo con foto.
                 </Text>
 
                 <View style={styles.checklist}>
                   {route.pickupChecklist.map((item) => {
-                    const missing = item.expectedQty - item.checkedQty;
+                    const diff = item.expectedQty - item.checkedQty;
                     return (
                       <View
                         key={item.id}
@@ -331,28 +477,19 @@ export default function EmployeeRouteDetailScreen() {
                           style={styles.pickupHeader}
                         >
                           <View style={[styles.checkBox, item.done && styles.checkBoxDone]}>
-                            {item.done ? (
-                              <Icon name="check" size={20} color={Colors.textInverse} />
-                            ) : null}
+                            {item.done ? <Icon name="check" size={18} color="#061A11" /> : null}
                           </View>
                           <View style={{ flex: 1 }}>
                             <Text style={styles.checkName}>{item.name}</Text>
                             <Text style={styles.checkQty}>
-                              Esperado: {item.expectedQty} pzas
+                              Esperadas: {item.expectedQty} ·{' '}
+                              {diff > 0 ? `Diferencia: -${diff}` : 'Completo'}
                             </Text>
                           </View>
-                          {missing > 0 ? (
-                            <Badge
-                              label={`-${missing}`}
-                              bg={Colors.dangerSoft}
-                              text={Colors.dangerDark}
-                              border={Colors.dangerBorder}
-                            />
-                          ) : null}
                         </Pressable>
 
                         <View style={styles.stepperRow}>
-                          <Text style={styles.stepperLabel}>Recuperadas:</Text>
+                          <Text style={styles.stepperLabel}>Recogidas OK:</Text>
                           <View style={styles.stepper}>
                             <Pressable
                               onPress={() =>
@@ -365,7 +502,7 @@ export default function EmployeeRouteDetailScreen() {
                               }
                               style={styles.stepBtn}
                             >
-                              <Icon name="minus" size={20} color={Colors.text} />
+                              <Icon name="minus" size={19} color={Colors.text} />
                             </Pressable>
                             <Text style={styles.stepVal}>{item.checkedQty}</Text>
                             <Pressable
@@ -379,7 +516,7 @@ export default function EmployeeRouteDetailScreen() {
                               }
                               style={styles.stepBtn}
                             >
-                              <Icon name="plus" size={20} color={Colors.text} />
+                              <Icon name="plus" size={19} color={Colors.text} />
                             </Pressable>
                           </View>
                         </View>
@@ -394,35 +531,29 @@ export default function EmployeeRouteDetailScreen() {
                   <Text style={styles.stepTitle}>Evidencias y mermas</Text>
                   <Badge
                     label={`${route.damageReports.length}`}
-                    bg={Colors.warningSoft}
-                    text={Colors.warningDark}
-                    border={Colors.warningBorder}
+                    bg={Colors.coralSoft}
+                    text={Colors.coralWarm}
+                    border={Colors.coralBorder}
                   />
                 </View>
 
                 <Button
-                  label="Foto de recolección (simulada)"
+                  label="Tomar o elegir foto de recolección"
                   icon="camera"
-                  variant="secondary"
+                  variant="brand"
+                  pill
                   size="lg"
                   fullWidth
-                  onPress={() =>
-                    addSimulatedEvidence(
-                      route.id,
-                      'pickup',
-                      `Foto recolección #${pickupPhotos.length + 1}`,
-                      isOnline ? 'Lista para Presigned URL' : 'Guardada localmente en Outbox'
-                    )
-                  }
+                  onPress={() => setPhotoPickerType('pickup')}
                 />
 
                 {pickupPhotos.length > 0 ? (
                   <View style={styles.evidenceList}>
                     {pickupPhotos.map((ev) => (
                       <View key={ev.id} style={styles.evidencePill}>
-                        <Icon name="checkCircle" size={18} color={Colors.successDark} />
+                        <Icon name="checkCircle" size={17} color={Colors.mint} />
                         <Text style={styles.evidencePillText}>
-                          {ev.label} {ev.localOnly ? '(Offline)' : ''}
+                          {ev.label} {ev.localOnly ? '(Cola offline)' : ''}
                         </Text>
                       </View>
                     ))}
@@ -434,10 +565,10 @@ export default function EmployeeRouteDetailScreen() {
                     <View style={styles.rowBetween}>
                       <Badge
                         label={dr.kind === 'damaged' ? 'Dañado' : 'Faltante'}
-                        bg={dr.kind === 'damaged' ? Colors.warningSoft : Colors.dangerSoft}
-                        text={dr.kind === 'damaged' ? Colors.warningDark : Colors.dangerDark}
+                        bg={dr.kind === 'damaged' ? Colors.coralSoft : Colors.dangerSoft}
+                        text={dr.kind === 'damaged' ? Colors.coralWarm : Colors.dangerDark}
                         border={
-                          dr.kind === 'damaged' ? Colors.warningBorder : Colors.dangerBorder
+                          dr.kind === 'damaged' ? Colors.coralBorder : Colors.dangerBorder
                         }
                       />
                       <Text style={styles.damageQty}>{dr.quantity} pzas</Text>
@@ -451,6 +582,7 @@ export default function EmployeeRouteDetailScreen() {
                   label="Reportar daño o faltante"
                   icon="warning"
                   variant="warning"
+                  pill
                   size="lg"
                   fullWidth
                   onPress={openDamageModal}
@@ -460,29 +592,27 @@ export default function EmployeeRouteDetailScreen() {
                   label="ENVIAR REPORTE FINAL"
                   icon="checkCircle"
                   variant="success"
+                  pill
                   size="lg"
                   fullWidth
-                  onPress={() => finishPickupReport(route.id)}
+                  loading={submitting}
+                  onPress={() => void runAsync(() => finishPickupReport(route.id))}
                 />
               </Card>
             </>
           ) : null}
 
-          {/* COMPLETED / DELIVERED SUMMARY */}
-          {route.status === 'delivered' || route.status === 'completed' ? (
-            <Card highContrast style={{ borderColor: Colors.successDark }}>
+          {/* COMPLETED SUMMARY */}
+          {route.status === 'completed' ? (
+            <Card highContrast style={{ borderColor: Colors.mintBorder }}>
               <View style={styles.doneBanner}>
-                <Icon name="checkCircle" size={32} color={Colors.successDark} />
+                <Icon name="checkCircle" size={30} color={Colors.mint} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.doneTitle}>
-                    {route.status === 'delivered'
-                      ? 'Entrega registrada con éxito'
-                      : 'Reporte de recolección enviado'}
-                  </Text>
+                  <Text style={styles.doneTitle}>Reporte de recolección enviado</Text>
                   <Text style={styles.stepHint}>
                     {isOnline
-                      ? 'Estado actualizado y listo para seguimiento del administrador.'
-                      : 'Guardado en la cola offline. Se sincronizará al recuperar señal.'}
+                      ? 'Estado actualizado y listo para cierre administrativo.'
+                      : 'Guardado en SQLite Outbox. Se sincronizará al recuperar señal.'}
                   </Text>
                 </View>
               </View>
@@ -490,6 +620,7 @@ export default function EmployeeRouteDetailScreen() {
                 label="Volver a hoja de ruta"
                 icon="back"
                 variant="primary"
+                pill
                 size="lg"
                 fullWidth
                 onPress={() => router.back()}
@@ -498,28 +629,70 @@ export default function EmployeeRouteDetailScreen() {
           ) : null}
         </ScrollView>
 
+        {/* Camera / Gallery Picker Modal */}
+        <ModalSheet
+          visible={Boolean(photoPickerType)}
+          title={
+            photoPickerType === 'delivery'
+              ? 'Evidencia fotográfica de entrega'
+              : 'Evidencia fotográfica de recolección'
+          }
+          subtitle="Se redimensiona automáticamente a 1280px JPEG (75%)"
+          onClose={() => setPhotoPickerType(null)}
+        >
+          <Button
+            label={capturingPhoto ? 'Procesando imagen...' : 'Abrir cámara'}
+            icon="camera"
+            variant="brand"
+            pill
+            size="lg"
+            fullWidth
+            loading={capturingPhoto}
+            onPress={() => void handleCaptureEvidence('camera')}
+          />
+          <Button
+            label="Elegir desde galería"
+            icon="upload"
+            variant="secondary"
+            pill
+            size="lg"
+            fullWidth
+            disabled={capturingPhoto}
+            onPress={() => void handleCaptureEvidence('library')}
+          />
+          <Button
+            label="Adjuntar evidencia rápida (demo / web)"
+            icon="checkCircle"
+            variant="ghost"
+            pill
+            fullWidth
+            disabled={capturingPhoto}
+            onPress={() => void handleCaptureEvidence('demo')}
+          />
+        </ModalSheet>
+
         {/* Signature Modal */}
         <ModalSheet
           visible={signatureModal}
           title="Firma de conformidad"
-          subtitle="Simulación visual de captura de firma en pantalla"
+          subtitle="Registro de recepción en sitio"
           onClose={() => setSignatureModal(false)}
         >
           <View style={styles.signaturePad}>
-            <Icon name="signature" size={44} color={Colors.primary} />
-            <Text style={styles.sigPadText}>Área de trazo táctil (simulada en demo)</Text>
+            <Icon name="signature" size={38} color={Colors.lilac} />
+            <Text style={styles.sigPadText}>Firma de conformidad digital</Text>
           </View>
-          <Text style={styles.fieldLabel}>Nombre de quien recibe</Text>
-          <TextInput
-            style={styles.textInput}
+          <WarmInput
+            label="Nombre de quien recibe"
             value={signedBy}
             onChangeText={setSignedBy}
             placeholder="Nombre completo"
-            placeholderTextColor={Colors.textMuted}
           />
           <Button
             label="Guardar firma"
             icon="check"
+            variant="brand"
+            pill
             size="lg"
             fullWidth
             onPress={() => {
@@ -543,24 +716,38 @@ export default function EmployeeRouteDetailScreen() {
               style={[
                 styles.kindBtn,
                 damageKind === 'damaged' && {
-                  borderColor: Colors.warningDark,
-                  backgroundColor: Colors.warningSoft,
+                  borderColor: Colors.coralBorder,
+                  backgroundColor: Colors.coralSoft,
                 },
               ]}
             >
-              <Text style={styles.kindText}>Dañado</Text>
+              <Text
+                style={[
+                  styles.kindText,
+                  damageKind === 'damaged' && { color: Colors.coralWarm },
+                ]}
+              >
+                Dañado
+              </Text>
             </Pressable>
             <Pressable
               onPress={() => setDamageKind('missing')}
               style={[
                 styles.kindBtn,
                 damageKind === 'missing' && {
-                  borderColor: Colors.dangerDark,
+                  borderColor: Colors.dangerBorder,
                   backgroundColor: Colors.dangerSoft,
                 },
               ]}
             >
-              <Text style={styles.kindText}>Faltante</Text>
+              <Text
+                style={[
+                  styles.kindText,
+                  damageKind === 'missing' && { color: Colors.dangerDark },
+                ]}
+              >
+                Faltante
+              </Text>
             </Pressable>
           </View>
 
@@ -576,8 +763,8 @@ export default function EmployeeRouteDetailScreen() {
                 >
                   <Icon
                     name={active ? 'checkCircle' : 'inventory'}
-                    size={18}
-                    color={active ? Colors.primary : Colors.textMuted}
+                    size={17}
+                    color={active ? Colors.lilac : Colors.textSecondary}
                   />
                   <Text style={styles.prodOptText}>{c.name}</Text>
                 </Pressable>
@@ -592,49 +779,62 @@ export default function EmployeeRouteDetailScreen() {
                 onPress={() => setDamageQty((q) => Math.max(1, q - 1))}
                 style={styles.stepBtn}
               >
-                <Icon name="minus" size={18} color={Colors.text} />
+                <Icon name="minus" size={16} color={Colors.text} />
               </Pressable>
               <Text style={styles.stepVal}>{damageQty}</Text>
               <Pressable
                 onPress={() => setDamageQty((q) => q + 1)}
                 style={styles.stepBtn}
               >
-                <Icon name="plus" size={18} color={Colors.text} />
+                <Icon name="plus" size={16} color={Colors.text} />
               </Pressable>
             </View>
           </View>
 
-          <Text style={styles.fieldLabel}>Notas</Text>
-          <TextInput
-            style={[styles.textInput, { minHeight: 72, textAlignVertical: 'top' }]}
+          <WarmInput
+            label="Notas"
             multiline
             placeholder="Describe el daño o motivo del faltante..."
             value={damageNotes}
             onChangeText={setDamageNotes}
-            placeholderTextColor={Colors.textMuted}
           />
 
-          <Pressable
-            onPress={() => setDamageHasPhoto((v) => !v)}
-            style={styles.photoToggle}
-          >
-            <Icon
-              name={damageHasPhoto ? 'checkCircle' : 'camera'}
-              size={20}
-              color={damageHasPhoto ? Colors.successDark : Colors.textMuted}
-            />
-            <Text style={styles.photoToggleText}>
-              Adjuntar foto de evidencia (simulada)
-            </Text>
-          </Pressable>
+          <View style={styles.rowBtns}>
+            <View style={{ flex: 1 }}>
+              <Button
+                label="Cámara"
+                icon="camera"
+                variant="secondary"
+                pill
+                loading={capturingPhoto}
+                onPress={() => void handleCaptureDamagePhoto('camera')}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Button
+                label="Galería"
+                icon="upload"
+                variant="secondary"
+                pill
+                disabled={capturingPhoto}
+                onPress={() => void handleCaptureDamagePhoto('library')}
+              />
+            </View>
+          </View>
+
+          {damagePhotoUri ? (
+            <Image source={{ uri: damagePhotoUri }} style={styles.damageThumb} />
+          ) : null}
 
           <Button
-            label="Guardar reporte"
+            label={submitting ? 'Guardando...' : 'Guardar reporte'}
             icon="warning"
             variant="warning"
+            pill
             size="lg"
             fullWidth
-            onPress={handleSaveDamage}
+            loading={submitting}
+            onPress={() => void handleSaveDamage()}
           />
         </ModalSheet>
       </View>
@@ -648,8 +848,8 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: Spacing.lg,
-    paddingTop: 72,
-    paddingBottom: Spacing.xxxl * 1.3,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.xxxl * 1.4,
     gap: Spacing.lg,
   },
   rowBetween: {
@@ -662,26 +862,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.sm,
   },
-  folio: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: Colors.textSecondary,
-  },
   customerName: {
     fontSize: 22,
-    fontWeight: '900',
+    fontWeight: '700',
     color: Colors.text,
   },
   address: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '500',
     color: Colors.textSecondary,
-    lineHeight: 21,
+    lineHeight: 20,
   },
   stepTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: Colors.text,
+    ...Typography.sectionTitle,
   },
   stepHint: {
     fontSize: 13,
@@ -696,40 +889,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.md,
     padding: Spacing.md + 2,
-    borderRadius: Radii.md,
-    borderWidth: 1.5,
-    borderColor: Colors.fieldBorder,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    minHeight: 68,
+    borderRadius: Radii.md + 2,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceSecondary,
   },
   checkRowDone: {
-    borderColor: Colors.successDark,
-    backgroundColor: 'rgba(240, 253, 244, 0.85)',
+    borderColor: Colors.mintBorder,
+    backgroundColor: Colors.mintSoft,
   },
   checkBox: {
     width: 32,
     height: 32,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: Colors.text,
-    backgroundColor: Colors.surface,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkBoxDone: {
-    backgroundColor: Colors.successDark,
-    borderColor: Colors.successDark,
+    backgroundColor: Colors.mintStrong,
+    borderColor: Colors.mint,
   },
   checkName: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '700',
     color: Colors.text,
   },
   checkNameDone: {
-    color: Colors.successDark,
+    color: Colors.mint,
   },
   checkQty: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '500',
     color: Colors.textSecondary,
     marginTop: 2,
   },
@@ -740,23 +934,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    backgroundColor: 'rgba(240, 253, 244, 0.88)',
-    borderRadius: Radii.sm + 2,
-    padding: Spacing.sm + 2,
+    backgroundColor: Colors.mintSoft,
+    borderRadius: Radii.md,
+    padding: Spacing.sm + 3,
     borderWidth: 1,
-    borderColor: Colors.successBorder,
+    borderColor: Colors.mintBorder,
   },
   evidencePillText: {
     fontSize: 13,
-    fontWeight: '800',
-    color: Colors.successDark,
+    fontWeight: '600',
+    color: Colors.mint,
+    flex: 1,
   },
   pickupCard: {
-    padding: Spacing.md,
-    borderRadius: Radii.md,
-    borderWidth: 1.5,
-    borderColor: Colors.fieldBorder,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    padding: Spacing.md + 2,
+    borderRadius: Radii.md + 2,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceSecondary,
     gap: Spacing.md,
   },
   pickupHeader: {
@@ -772,7 +967,7 @@ const styles = StyleSheet.create({
   },
   stepperLabel: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '600',
     color: Colors.text,
   },
   stepper: {
@@ -783,32 +978,39 @@ const styles = StyleSheet.create({
   stepBtn: {
     width: 44,
     height: 44,
-    borderRadius: Radii.md,
-    backgroundColor: Colors.glassSurfaceStrong,
-    borderWidth: 1.5,
-    borderColor: Colors.text,
+    borderRadius: 22,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepVal: {
-    fontSize: 20,
-    fontWeight: '900',
+    ...Typography.numeric,
+    fontSize: 17,
+    fontWeight: '700',
     color: Colors.text,
-    minWidth: 38,
+    minWidth: 34,
     textAlign: 'center',
   },
   damageBox: {
-    backgroundColor: 'rgba(255, 255, 255, 0.68)',
-    borderRadius: Radii.md,
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
     padding: Spacing.md,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.coralSoft,
+    borderWidth: 1,
+    borderColor: Colors.coralBorder,
     gap: 4,
   },
   damageQty: {
-    fontSize: 14,
-    fontWeight: '900',
+    ...Typography.numeric,
+    fontSize: 13,
+    fontWeight: '700',
     color: Colors.text,
+  },
+  damageThumb: {
+    width: '100%',
+    height: 150,
+    borderRadius: Radii.md,
   },
   doneBanner: {
     flexDirection: 'row',
@@ -816,53 +1018,43 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   doneTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: Colors.successDark,
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.text,
   },
   signaturePad: {
-    height: 140,
+    height: 120,
     borderRadius: Radii.lg,
-    borderWidth: 2,
+    borderWidth: 1,
     borderStyle: 'dashed',
     borderColor: Colors.primaryBorder,
-    backgroundColor: 'rgba(239, 246, 255, 0.72)',
+    backgroundColor: Colors.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.sm,
+    gap: Spacing.xs,
   },
   sigPadText: {
     fontSize: 13,
-    fontWeight: '700',
-    color: Colors.primaryDark,
+    fontWeight: '600',
+    color: Colors.lilac,
   },
   fieldLabel: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
     color: Colors.textSecondary,
-  },
-  textInput: {
-    backgroundColor: 'rgba(255, 255, 255, 0.78)',
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-    borderRadius: Radii.md,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm + 2,
-    fontSize: 15,
-    color: Colors.text,
   },
   kindBtn: {
     flex: 1,
     paddingVertical: Spacing.md,
-    borderRadius: Radii.md,
-    borderWidth: 1.5,
-    borderColor: Colors.borderStrong,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceSecondary,
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
   },
   kindText: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
     color: Colors.text,
   },
   prodOpt: {
@@ -872,27 +1064,16 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderRadius: Radii.md,
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceSecondary,
   },
   prodOptActive: {
-    borderColor: Colors.primary,
-    backgroundColor: 'rgba(239, 246, 255, 0.9)',
+    borderColor: Colors.lilac,
+    backgroundColor: Colors.primarySoft,
   },
   prodOptText: {
     fontSize: 14,
-    fontWeight: '700',
-    color: Colors.text,
-  },
-  photoToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    paddingVertical: Spacing.sm,
-  },
-  photoToggleText: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.text,
   },
 });

@@ -1,3 +1,4 @@
+import { BlurView } from 'expo-blur';
 import React from 'react';
 import {
   KeyboardAvoidingView,
@@ -8,9 +9,8 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
-import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
 
 import { Icon, type IconName } from '@/components/Icon';
 import { Colors, Radii, Shadow, Spacing } from '@/constants/theme';
@@ -23,6 +23,15 @@ interface ModalSheetProps {
   children: React.ReactNode;
 }
 
+const WEB_SHEET_BLUR = (
+  Platform.OS === 'web'
+    ? ({
+        backdropFilter: 'blur(26px)',
+        WebkitBackdropFilter: 'blur(26px)',
+      } as unknown as ViewStyle)
+    : undefined
+);
+
 export function ModalSheet({ visible, title, subtitle, onClose, children }: ModalSheetProps) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -30,16 +39,11 @@ export function ModalSheet({ visible, title, subtitle, onClose, children }: Moda
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.overlay}
       >
-        <Pressable style={styles.backdrop} onPress={onClose}>
-          <BlurView intensity={24} tint="dark" style={StyleSheet.absoluteFill} />
-        </Pressable>
-        <View style={styles.sheet}>
-          <BlurView intensity={75} tint="light" style={StyleSheet.absoluteFill} />
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0.88)', 'rgba(248,250,252,0.82)']}
-            style={StyleSheet.absoluteFill}
-          />
+        <Pressable style={styles.backdrop} onPress={onClose} />
+        <View style={[styles.sheet, WEB_SHEET_BLUR]}>
+          {Platform.OS === 'ios' ? (
+            <BlurView intensity={48} tint="dark" style={StyleSheet.absoluteFill} />
+          ) : null}
           <View style={styles.handle} />
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
@@ -48,11 +52,11 @@ export function ModalSheet({ visible, title, subtitle, onClose, children }: Moda
             </View>
             <Pressable
               onPress={onClose}
-              style={styles.closeBtn}
+              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
               accessibilityRole="button"
               accessibilityLabel="Cerrar"
             >
-              <Icon name="close" size={18} color={Colors.textSecondary} />
+              <Icon name="close" size={17} color={Colors.text} />
             </Pressable>
           </View>
           <ScrollView
@@ -80,7 +84,7 @@ export function EmptyState({
   return (
     <View style={styles.emptyWrap}>
       <View style={styles.emptyIcon}>
-        <Icon name={icon} size={28} color={Colors.primary} />
+        <Icon name={icon} size={24} color={Colors.lilac} />
       </View>
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyMessage}>{message}</Text>
@@ -95,27 +99,28 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    backgroundColor: 'rgba(0, 0, 0, 0.76)',
   },
   sheet: {
-    borderTopLeftRadius: Radii.xl + 6,
-    borderTopRightRadius: Radii.xl + 6,
-    borderTopWidth: 1.5,
+    backgroundColor: Platform.OS === 'ios' ? 'rgba(20, 20, 24, 0.82)' : 'rgba(18, 18, 22, 0.96)',
+    borderTopLeftRadius: Radii.xxl,
+    borderTopRightRadius: Radii.xxl,
+    borderTopWidth: 1,
     borderLeftWidth: 1,
     borderRightWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.borderStrong,
     paddingHorizontal: Spacing.xl,
-    paddingTop: Spacing.sm,
+    paddingTop: Spacing.sm + 4,
     paddingBottom: Platform.OS === 'ios' ? Spacing.xxxl : Spacing.xl,
     maxHeight: '88%',
     overflow: 'hidden',
     ...Shadow.elevated,
   },
   handle: {
-    width: 42,
+    width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(100, 116, 139, 0.38)',
+    backgroundColor: 'rgba(255, 255, 255, 0.25)',
     alignSelf: 'center',
     marginBottom: Spacing.md,
   },
@@ -124,26 +129,31 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: Spacing.md,
     marginBottom: Spacing.lg,
+    paddingBottom: Spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderSubtle,
   },
   title: {
     fontSize: 19,
-    fontWeight: '800',
+    fontWeight: '700',
     color: Colors.text,
+    letterSpacing: -0.3,
   },
   subtitle: {
     fontSize: 13,
     color: Colors.textSecondary,
-    marginTop: 2,
+    marginTop: 3,
+    lineHeight: 18,
   },
   closeBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.border,
   },
   body: {
     paddingBottom: Spacing.lg,
@@ -152,32 +162,32 @@ const styles = StyleSheet.create({
   emptyWrap: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: Spacing.xxxl * 1.2,
+    paddingVertical: Spacing.xxxl * 1.1,
     paddingHorizontal: Spacing.xl,
   },
   emptyIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: Colors.primarySoft,
     borderWidth: 1,
-    borderColor: Colors.glassBorder,
+    borderColor: Colors.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.md,
-    ...Shadow.card,
   },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '700',
     color: Colors.text,
     textAlign: 'center',
   },
   emptyMessage: {
     fontSize: 14,
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
     textAlign: 'center',
     marginTop: 4,
     lineHeight: 20,
+    maxWidth: 280,
   },
 });

@@ -1,71 +1,206 @@
-import React, { createContext, useContext, useState } from 'react';
-
+import NetInfo from '@react-native-community/netinfo';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { MOCK_ORDERS } from '../../data/mockData';
+import { apiClient, type EffectiveBackendMode } from '../../services/apiClient';
 import {
-  MOCK_ALERTS,
-  MOCK_FULFILLMENTS,
-  MOCK_INVENTORY_LOGS,
-  MOCK_ORDERS,
-  MOCK_OUTBOX,
-  MOCK_PACKAGES,
-  MOCK_PRODUCTS,
-  MOCK_SHIPPING_ZONES,
-  MOCK_USERS,
-  MOCK_VEHICLES,
-} from '@/data/mockData';
+  authApi,
+  catalogApi,
+  customersApi,
+  healthApi,
+  inventoryApi,
+  ordersApi,
+  storageApi,
+  usersApi,
+} from '../../services/endpoints';
+import {
+  type LocalChecklistOverrides,
+  type OrderDemoOverlay,
+  type UIFulfillment,
+  type UIOrder,
+  type UIOutboxMutation,
+  type UIPackage,
+  type UIProduct,
+  type UIShippingZone,
+  type UIUser,
+  type UIVehicle,
+  type VehicleStatus,
+  buildAlertsFromOrders,
+  mapApiOrder,
+  mapApiProduct,
+  mapApiShippingZone,
+  mapApiUser,
+  mapApiVehicle,
+  mapFulfillmentsFromOrders,
+  mapInventoryLogs,
+  mapPersistedOutboxItem,
+} from '../../services/mappers';
+import { createMutationUuid, processOutboxQueue } from '../../services/outboxSync';
+import { outboxStore } from '../../storage/outboxStore';
+import type { PersistedOutboxItem } from '../../storage/outboxTypes';
+import { type ApiConnectionMode, tokenStore } from '../../storage/tokenStore';
 import type {
   AlertItem,
   DamageReportItem,
   EvidenceType,
-  Fulfillment,
   InventoryLog,
-  Order,
-  OutboxMutation,
-  Product,
-  RentalPackage,
-  ShippingZone,
-  User,
-  UserRole,
-  Vehicle,
-} from '@/types';
+  UserRole as UIRole,
+} from '../../types';
+import {
+  ApiClientError,
+  type ApiInventoryLog,
+  type ApiOrder,
+  type ApiProduct,
+  type ApiShippingZone,
+  type ApiUser,
+  type ApiVehicle,
+  type CloseOrderDamageInput,
+  type CreateProductRequest,
+  type CreateShippingZoneRequest,
+  type CreateVehicleRequest,
+  type HealthResponse,
+  type InventoryAdjustRequest,
+  type OrderStatus,
+  type PreReserveRequest,
+  type QuoteRequest,
+  type QuoteResponse,
+  type SupportedImageMimeType,
+  type UpdateProductRequest,
+  canTransitionOrderStatus,
+} from '../../types/api';
+
+const INITIAL_DEMO_OVERLAYS: Record<string, OrderDemoOverlay> = (() => {
+  const map: Record<string, OrderDemoOverlay> = {};
+  for (const mock of MOCK_ORDERS) {
+    if (mock.modificationRequest || mock.escalated || mock.escalationNote) {
+      map[mock.folio] = {
+        modificationRequest: mock.modificationRequest,
+        escalated: mock.escalated,
+        escalationNote: mock.escalationNote,
+      };
+    }
+  }
+  return map;
+})();
+
+const DEFAULT_PACKAGES: UIPackage[] = [
+  {
+    id: 'pkg-1',
+    name: 'Paquete Fiesta 50 Personas',
+    description: '5 mesas redondas con mantel blanco + 50 sillas Tiffany.',
+    bundlePrice: 1990,
+    components: [
+      { productId: 'prod-1', productName: 'Silla Tiffany Blanca', qty: 50 },
+      { productId: 'prod-3', productName: 'Mesa Redonda 10 personas', qty: 5 },
+      { productId: 'prod-5', productName: 'Mantel Blanco Imperial', qty: 5 },
+    ],
+  },
+  {
+    id: 'pkg-2',
+    name: 'Paquete Jardín 100 + Toldo',
+    description: '100 sillas plegables, 10 tablones y 1 toldo araña 6x6 m.',
+    bundlePrice: 3650,
+    components: [
+      { productId: 'prod-2', productName: 'Silla Plegable Resina', qty: 100 },
+      { productId: 'prod-4', productName: 'Mesa Tablón Rectangular', qty: 10 },
+      { productId: 'prod-7', productName: 'Toldo Araña 6x6 m', qty: 1 },
+    ],
+  },
+];
+
+export interface PhotoEvidenceOptions {
+  label: string;
+  notes?: string;
+  localPhotoUri?: string;
+  mimeType?: SupportedImageMimeType;
+  productId?: string;
+  itemName?: string;
+  quantityAffected?: number;
+  damageType?: 'broken' | 'lost';
+}
 
 interface AppContextValue {
-  // Auth
-  currentUser: User | null;
-  loginAsRole: (role: UserRole) => void;
-  loginWithEmail: (email: string) => UserRole;
-  logout: () => void;
-
-  // Data
-  users: User[];
-  products: Product[];
-  packages: RentalPackage[];
-  shippingZones: ShippingZone[];
-  vehicles: Vehicle[];
-  orders: Order[];
-  fulfillments: Fulfillment[];
+  isHydrating: boolean;
+  isLoadingData: boolean;
+  currentUser: UIUser | null;
+  apiMode: EffectiveBackendMode;
+  apiBaseUrl: string;
+  modePreference: ApiConnectionMode;
+  backendHealth: HealthResponse | null;
+  authNotice: string | null;
+  clearAuthNotice: () => void;
+  configureBackend: (url: string | null, mode: ApiConnectionMode) => Promise<HealthResponse | null>;
+  checkBackendHealth: () => Promise<HealthResponse | null>;
+  loginAsRole: (role: UIRole, seededEmail?: string) => Promise<void>;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  refreshAllData: () => Promise<void>;
+  users: UIUser[];
+  products: UIProduct[];
+  packages: UIPackage[];
+  shippingZones: UIShippingZone[];
+  vehicles: UIVehicle[];
+  orders: UIOrder[];
+  fulfillments: UIFulfillment[];
   alerts: AlertItem[];
   inventoryLogs: InventoryLog[];
-  outbox: OutboxMutation[];
-
-  // Connectivity simulation (Employee field UX)
+  outbox: UIOutboxMutation[];
   isOnline: boolean;
+  networkConnected: boolean;
+  simulatedOffline: boolean;
   toggleOnline: () => void;
   isSyncing: boolean;
-  syncOutboxNow: () => void;
-
-  // Admin actions
-  confirmPreReservation: (orderId: string) => void;
-  cancelOrder: (orderId: string) => void;
-  resolveModification: (orderId: string, approve: boolean) => void;
-  assignOrderLogistics: (orderId: string, employeeId: string, vehicleId: string) => void;
-  closeOrder: (orderId: string) => void;
+  syncOutboxNow: () => Promise<void>;
+  retryOutboxItem: (clientMutationId: string) => Promise<void>;
+  removeOutboxItem: (clientMutationId: string) => Promise<void>;
+  clearSyncedOutbox: () => Promise<void>;
+  // Admin & Backend Flows
+  quoteOrder: (input: QuoteRequest) => Promise<QuoteResponse>;
+  preReserveOrder: (input: PreReserveRequest) => Promise<UIOrder>;
+  refreshOrderById: (orderId: string) => Promise<UIOrder | null>;
+  confirmPreReservation: (orderId: string) => Promise<void>;
+  cancelOrder: (orderId: string) => Promise<void>;
+  resolveModification: (orderId: string, approved: boolean) => void;
+  assignOrderLogistics: (
+    orderId: string,
+    employeeId: string,
+    vehicleId: string,
+    scheduledAt?: string
+  ) => Promise<void>;
+  closeOrder: (
+    orderId: string,
+    damages?: CloseOrderDamageInput[],
+    notes?: string
+  ) => Promise<void>;
+  anonymizeCustomer: (customerId: string) => Promise<void>;
+  getEvidenceDownloadUrl: (fileKey: string) => Promise<string>;
   resolveEscalation: (orderId: string) => void;
   markAlertRead: (alertId: string) => void;
-  addProduct: (input: Omit<Product, 'id'>) => void;
-  adjustProductStock: (productId: string, field: 'totalQty' | 'damagedQty' | 'missingQty', delta: number) => void;
+  refreshProducts: (filters?: {
+    category?: string;
+    search?: string;
+    includeInactive?: boolean;
+  }) => Promise<void>;
+  addProduct: (input: Omit<UIProduct, 'id'> & Partial<CreateProductRequest>) => Promise<void>;
+  createCatalogProduct: (input: CreateProductRequest) => Promise<void>;
+  updateCatalogProduct: (id: string, patch: UpdateProductRequest) => Promise<void>;
+  adjustInventory: (input: InventoryAdjustRequest) => Promise<void>;
+  adjustProductStock: (
+    productId: string,
+    field: 'totalQty' | 'damagedQty' | 'missingQty',
+    delta: number
+  ) => Promise<void>;
+  createShippingZone: (input: CreateShippingZoneRequest) => Promise<void>;
+  createVehicle: (input: CreateVehicleRequest) => Promise<void>;
   toggleVehicleStatus: (vehicleId: string) => void;
-
-  // Employee actions
+  // Employee Field Flows
   toggleChecklistItem: (
     fulfillmentId: string,
     phase: 'loading' | 'delivery' | 'pickup',
@@ -77,467 +212,1078 @@ interface AppContextValue {
     itemId: string,
     qty: number
   ) => void;
-  startLoading: (fulfillmentId: string) => void;
-  startRoute: (fulfillmentId: string) => void;
+  startLoading: (fulfillmentId: string) => Promise<void>;
+  startRoute: (fulfillmentId: string) => Promise<void>;
+  startPickup: (fulfillmentId: string) => Promise<void>;
+  addPhotoEvidence: (
+    fulfillmentId: string,
+    type: EvidenceType,
+    options: PhotoEvidenceOptions
+  ) => Promise<void>;
   addSimulatedEvidence: (
     fulfillmentId: string,
     type: EvidenceType,
     label: string,
     notes?: string
-  ) => void;
+  ) => Promise<void>;
   captureSignature: (fulfillmentId: string, signedBy: string) => void;
-  finishDelivery: (fulfillmentId: string) => void;
+  finishDelivery: (fulfillmentId: string) => Promise<void>;
   addDamageReport: (
     fulfillmentId: string,
-    report: Omit<DamageReportItem, 'id'>
-  ) => void;
-  finishPickupReport: (fulfillmentId: string) => void;
+    report: Omit<DamageReportItem, 'id'> & {
+      localPhotoUri?: string;
+      mimeType?: SupportedImageMimeType;
+    }
+  ) => Promise<void>;
+  finishPickupReport: (fulfillmentId: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-function makeMutationId() {
-  const part = () => Math.random().toString(16).slice(2, 6);
-  return `mut-${part()}-${part()}`;
-}
-
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [users] = useState<User[]>(MOCK_USERS);
-  const [products, setProducts] = useState<Product[]>(MOCK_PRODUCTS);
-  const [packages] = useState<RentalPackage[]>(MOCK_PACKAGES);
-  const [shippingZones] = useState<ShippingZone[]>(MOCK_SHIPPING_ZONES);
-  const [vehicles, setVehicles] = useState<Vehicle[]>(MOCK_VEHICLES);
-  const [orders, setOrders] = useState<Order[]>(MOCK_ORDERS);
-  const [fulfillments, setFulfillments] = useState<Fulfillment[]>(MOCK_FULFILLMENTS);
-  const [alerts, setAlerts] = useState<AlertItem[]>(MOCK_ALERTS);
-  const [inventoryLogs, setInventoryLogs] = useState<InventoryLog[]>(MOCK_INVENTORY_LOGS);
-  const [outbox, setOutbox] = useState<OutboxMutation[]>(MOCK_OUTBOX);
-  const [isOnline, setIsOnline] = useState(true);
+  const [isHydrating, setIsHydrating] = useState(true);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+  const [currentApiUser, setCurrentApiUser] = useState<ApiUser | null>(null);
+  const [apiMode, setApiMode] = useState<EffectiveBackendMode>('mock');
+  const [apiBaseUrl, setApiBaseUrl] = useState('');
+  const [modePreference, setModePreference] = useState<ApiConnectionMode>('auto');
+  const [backendHealth, setBackendHealth] = useState<HealthResponse | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const [apiUsers, setApiUsers] = useState<ApiUser[]>([]);
+  const [apiProducts, setApiProducts] = useState<ApiProduct[]>([]);
+  const [apiZones, setApiZones] = useState<ApiShippingZone[]>([]);
+  const [apiVehicles, setApiVehicles] = useState<ApiVehicle[]>([]);
+  const [apiOrders, setApiOrders] = useState<ApiOrder[]>([]);
+  const [rawLogs, setRawLogs] = useState<ApiInventoryLog[]>([]);
+  const [packages] = useState<UIPackage[]>(DEFAULT_PACKAGES);
+
+  const [persistedOutbox, setPersistedOutbox] = useState<PersistedOutboxItem[]>([]);
+  const [vehicleStatusOverrides, setVehicleStatusOverrides] = useState<
+    Record<string, VehicleStatus>
+  >({});
+  const [checklistOverrides, setChecklistOverrides] = useState<
+    Record<string, LocalChecklistOverrides>
+  >({});
+  const [damageDraftsByOrder, setDamageDraftsByOrder] = useState<
+    Record<string, DamageReportItem[]>
+  >({});
+  const [overlaysByFolio, setOverlaysByFolio] =
+    useState<Record<string, OrderDemoOverlay>>(INITIAL_DEMO_OVERLAYS);
+  const [readAlertIds, setReadAlertIds] = useState<Set<string>>(() => new Set());
+
+  const [networkConnected, setNetworkConnected] = useState(true);
+  const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const syncLockRef = useRef(false);
 
-  const enqueueMutation = (
-    fulfillmentId: string,
-    orderFolio: string,
-    type: OutboxMutation['type'],
-    summary: string,
-    localFileLabel: string | null = null
-  ) => {
-    const mutation: OutboxMutation = {
-      clientMutationId: makeMutationId(),
-      type,
-      fulfillmentId,
-      orderFolio,
-      summary,
-      payloadJson: JSON.stringify({ type, fulfillmentId, orderFolio }),
-      localFileLabel,
-      status: isOnline ? 'synced' : 'pending',
-      retryCount: 0,
-      createdAt: new Date().toISOString(),
-    };
-    setOutbox((prev) => [mutation, ...prev]);
-    if (!isOnline) {
-      setFulfillments((prev) =>
-        prev.map((f) =>
-          f.id === fulfillmentId ? { ...f, pendingSyncCount: f.pendingSyncCount + 1 } : f
-        )
-      );
+  const isOnline = networkConnected && !simulatedOffline;
+
+  const syncMetadata = useCallback(() => {
+    setApiMode(apiClient.getEffectiveMode());
+    setApiBaseUrl(apiClient.getConfiguredUrl());
+    setModePreference(apiClient.getModePreference());
+  }, []);
+
+  const checkBackendHealth = useCallback(async (): Promise<HealthResponse | null> => {
+    await apiClient.init();
+    syncMetadata();
+    try {
+      const health = await healthApi.check();
+      setBackendHealth(health);
+      return health;
+    } catch {
+      setBackendHealth(null);
+      return null;
     }
-  };
+  }, [syncMetadata]);
 
-  const loginAsRole = (role: UserRole) => {
-    const found = users.find((u) => u.role === role) ?? users[0];
-    setCurrentUser(found);
-  };
+  const loadOutboxForTenant = useCallback(async (tenantId?: string) => {
+    const rows = await outboxStore.getAll(tenantId);
+    setPersistedOutbox(rows);
+    return rows;
+  }, []);
 
-  const loginWithEmail = (email: string): UserRole => {
-    const clean = email.trim().toLowerCase();
-    const role: UserRole =
-      clean.includes('emp') || clean.includes('miguel') || clean.includes('jorge') || clean.includes('chofer')
-        ? 'employee'
-        : 'admin';
-    loginAsRole(role);
-    return role;
-  };
+  const refreshAllData = useCallback(
+    async (userOverride?: ApiUser | null) => {
+      const activeUser = userOverride ?? currentApiUser;
+      if (!activeUser) return;
 
-  const logout = () => {
-    setCurrentUser(null);
-  };
+      setIsLoadingData(true);
+      try {
+        const isAdmin = activeUser.role === 'admin' || activeUser.role === 'superadmin';
+        const [productsRes, zonesRes, vehiclesRes, ordersRes, usersRes] = await Promise.all([
+          catalogApi.listProducts({ includeInactive: isAdmin }),
+          catalogApi.listShippingZones(),
+          catalogApi.listVehicles(),
+          ordersApi.list(),
+          isAdmin ? usersApi.list().catch(() => [activeUser]) : Promise.resolve([activeUser]),
+        ]);
 
-  const toggleOnline = () => {
-    setIsOnline((prev) => !prev);
-  };
+        setApiProducts(productsRes);
+        setApiZones(zonesRes);
+        setApiVehicles(vehiclesRes);
+        setApiOrders(ordersRes);
+        setApiUsers(usersRes);
 
-  const syncOutboxNow = () => {
-    const hasPending = outbox.some((m) => m.status === 'pending' || m.status === 'failed');
-    if (!hasPending || isSyncing) return;
-    setIsSyncing(true);
-    setOutbox((prev) =>
-      prev.map((m) => (m.status === 'pending' || m.status === 'failed' ? { ...m, status: 'syncing' } : m))
-    );
-    setTimeout(() => {
-      setOutbox((prev) =>
-        prev.map((m) => (m.status === 'syncing' ? { ...m, status: 'synced' } : m))
+        if (apiClient.getEffectiveMode() === 'mock') {
+          const mockLogs = await apiClient.getMockInventoryLogs();
+          setRawLogs((prev) => (mockLogs.length > 0 ? mockLogs : prev));
+        }
+        await loadOutboxForTenant(activeUser.tenantId);
+      } finally {
+        setIsLoadingData(false);
+      }
+    },
+    [currentApiUser, loadOutboxForTenant]
+  );
+
+  // Auth failure handler preserves driver Outbox in SQLite!
+  useEffect(() => {
+    apiClient.setAuthFailureListener(() => {
+      setCurrentApiUser(null);
+      setAuthNotice(
+        'Tu sesión expiró. Inicia sesión nuevamente para sincronizar tus registros guardados.'
       );
-      setFulfillments((prev) => prev.map((f) => ({ ...f, pendingSyncCount: 0 })));
-      setIsSyncing(false);
-    }, 800);
-  };
+    });
+    return () => {
+      apiClient.setAuthFailureListener(null);
+    };
+  }, []);
 
-  const confirmPreReservation = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: 'confirmed',
-              depositPaid: Math.round(o.totalAmount * 0.5),
-              balanceDue: Math.round(o.totalAmount * 0.5),
-              expiresAt: undefined,
+  // Real NetInfo connectivity subscription
+  useEffect(() => {
+    NetInfo.fetch()
+      .then((state) => {
+        setNetworkConnected(state.isConnected !== false);
+      })
+      .catch(() => {
+        setNetworkConnected(true);
+      });
+
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      setNetworkConnected(state.isConnected !== false);
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  // App startup session + SQLite outbox hydration
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        await apiClient.init();
+        if (!active) return;
+        syncMetadata();
+
+        try {
+          const health = await healthApi.check();
+          if (active) setBackendHealth(health);
+        } catch {
+          if (active) setBackendHealth(null);
+        }
+
+        const [{ accessToken, refreshToken }, cachedUser] = await Promise.all([
+          tokenStore.getTokens(),
+          outboxStore.getCachedUser(),
+        ]);
+
+        if (accessToken || refreshToken) {
+          try {
+            const me = await authApi.me();
+            if (!active) return;
+            await outboxStore.setCachedUser(me);
+            setCurrentApiUser(me);
+            await refreshAllData(me);
+          } catch (err) {
+            if (!active) return;
+            if (err instanceof ApiClientError && err.status === 0 && cachedUser) {
+              // Offline startup with valid persisted tokens -> restore cached user & outbox
+              setCurrentApiUser(cachedUser);
+              await loadOutboxForTenant(cachedUser.tenantId);
+            } else if (!(err instanceof ApiClientError && err.status === 401)) {
+              setCurrentApiUser(null);
             }
-          : o
-      )
-    );
-    setAlerts((prev) =>
-      prev.map((a) => (a.orderId === orderId && a.type === 'expiring_soon' ? { ...a, read: true } : a))
-    );
-  };
+          }
+        }
+      } finally {
+        if (active) setIsHydrating(false);
+      }
+    })();
 
-  const cancelOrder = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status: 'cancelled', expiresAt: undefined } : o))
-    );
-  };
+    return () => {
+      active = false;
+    };
+    // Run only once at mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const resolveModification = (orderId: string, approve: boolean) => {
-    setOrders((prev) =>
-      prev.map((o) => {
-        if (o.id !== orderId || !o.modificationRequest) return o;
-        if (!approve) {
+  const syncOutboxNow = useCallback(async () => {
+    if (!currentApiUser || !isOnline || syncLockRef.current) return;
+    const pending = await outboxStore.getPending(currentApiUser.tenantId);
+    if (pending.length === 0) {
+      await loadOutboxForTenant(currentApiUser.tenantId);
+      return;
+    }
+
+    syncLockRef.current = true;
+    setIsSyncing(true);
+    try {
+      const result = await processOutboxQueue(currentApiUser.tenantId, isOnline);
+      setPersistedOutbox(result.items);
+      if (result.authAborted) {
+        setAuthNotice(
+          'Sesión requerida para completar la sincronización; tu cola local sigue intacta.'
+        );
+      } else if (result.syncedCount > 0) {
+        await refreshAllData(currentApiUser);
+      }
+    } finally {
+      syncLockRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [currentApiUser, isOnline, loadOutboxForTenant, refreshAllData]);
+
+  // Automatic FIFO flush when connection comes back
+  useEffect(() => {
+    if (isOnline && currentApiUser) {
+      const hasQueued = persistedOutbox.some((item) => item.status === 'queued');
+      if (hasQueued && !syncLockRef.current) {
+        void syncOutboxNow();
+      }
+    }
+  }, [isOnline, currentApiUser, persistedOutbox, syncOutboxNow]);
+
+  const configureBackend = useCallback(
+    async (url: string | null, mode: ApiConnectionMode): Promise<HealthResponse | null> => {
+      await apiClient.setConnectionConfig(url, mode);
+      syncMetadata();
+      return checkBackendHealth();
+    },
+    [checkBackendHealth, syncMetadata]
+  );
+
+  const loginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      setAuthNotice(null);
+      const res = await authApi.login({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      await tokenStore.setTokens(res.accessToken, res.refreshToken);
+      await outboxStore.setCachedUser(res.user);
+      setCurrentApiUser(res.user);
+      await refreshAllData(res.user);
+    },
+    [refreshAllData]
+  );
+
+  const loginAsRole = useCallback(
+    async (role: UIRole, seededEmail?: string) => {
+      const email =
+        seededEmail ??
+        (role === 'admin' ? 'admin@laestrella.test' : 'chofer@laestrella.test');
+      const password = role === 'admin' ? 'Admin123!' : 'Chofer123!';
+      await loginWithEmail(email, password);
+    },
+    [loginWithEmail]
+  );
+
+  const logout = useCallback(async () => {
+    await tokenStore.clearTokens();
+    await outboxStore.setCachedUser(null);
+    setCurrentApiUser(null);
+    setApiOrders([]);
+    setApiProducts([]);
+    setApiZones([]);
+    setApiVehicles([]);
+    setApiUsers([]);
+    setAuthNotice(null);
+  }, []);
+
+  const toggleOnline = useCallback(() => {
+    setSimulatedOffline((prev) => !prev);
+  }, []);
+
+  const retryOutboxItem = useCallback(
+    async (clientMutationId: string) => {
+      if (!currentApiUser) return;
+      await outboxStore.updateItem(clientMutationId, {
+        status: 'queued',
+        errorMessage: undefined,
+      });
+      await loadOutboxForTenant(currentApiUser.tenantId);
+      if (isOnline) {
+        await syncOutboxNow();
+      }
+    },
+    [currentApiUser, isOnline, loadOutboxForTenant, syncOutboxNow]
+  );
+
+  const removeOutboxItem = useCallback(
+    async (clientMutationId: string) => {
+      if (!currentApiUser) return;
+      await outboxStore.removeItem(clientMutationId);
+      await loadOutboxForTenant(currentApiUser.tenantId);
+    },
+    [currentApiUser, loadOutboxForTenant]
+  );
+
+  const clearSyncedOutbox = useCallback(async () => {
+    if (!currentApiUser) return;
+    await outboxStore.clearSynced(currentApiUser.tenantId);
+    await loadOutboxForTenant(currentApiUser.tenantId);
+  }, [currentApiUser, loadOutboxForTenant]);
+
+  // Derived mapped collections for UI
+  const currentUser = useMemo<UIUser | null>(
+    () => (currentApiUser ? mapApiUser(currentApiUser) : null),
+    [currentApiUser]
+  );
+
+  const users = useMemo(() => apiUsers.map(mapApiUser), [apiUsers]);
+  const products = useMemo(() => apiProducts.map(mapApiProduct), [apiProducts]);
+  const shippingZones = useMemo(() => apiZones.map(mapApiShippingZone), [apiZones]);
+  const vehicles = useMemo(
+    () => apiVehicles.map((v) => mapApiVehicle(v, apiOrders, vehicleStatusOverrides)),
+    [apiVehicles, apiOrders, vehicleStatusOverrides]
+  );
+  const orders = useMemo(
+    () =>
+      apiOrders.map((o) =>
+        mapApiOrder(o, apiZones, damageDraftsByOrder, overlaysByFolio)
+      ),
+    [apiOrders, apiZones, damageDraftsByOrder, overlaysByFolio]
+  );
+  const fulfillments = useMemo(
+    () =>
+      mapFulfillmentsFromOrders(
+        orders,
+        apiOrders,
+        currentUser,
+        checklistOverrides,
+        persistedOutbox
+      ),
+    [orders, apiOrders, currentUser, checklistOverrides, persistedOutbox]
+  );
+  const outbox = useMemo(
+    () => persistedOutbox.map(mapPersistedOutboxItem),
+    [persistedOutbox]
+  );
+  const inventoryLogs = useMemo(
+    () => mapInventoryLogs(rawLogs, products, users),
+    [rawLogs, products, users]
+  );
+  const alerts = useMemo(
+    () => buildAlertsFromOrders(orders, readAlertIds),
+    [orders, readAlertIds]
+  );
+
+  const mergeApiOrder = useCallback((updated: ApiOrder) => {
+    setApiOrders((prev) => {
+      const idx = prev.findIndex((o) => o.id === updated.id);
+      if (idx < 0) return [updated, ...prev];
+      const next = [...prev];
+      next[idx] = updated;
+      return next;
+    });
+  }, []);
+
+  // Admin & Backend order flows
+  const quoteOrder = useCallback((input: QuoteRequest) => {
+    return ordersApi.quote(input);
+  }, []);
+
+  const preReserveOrder = useCallback(
+    async (input: PreReserveRequest): Promise<UIOrder> => {
+      const created = await ordersApi.preReserve(input);
+      mergeApiOrder(created);
+      return mapApiOrder(created, apiZones, damageDraftsByOrder, overlaysByFolio);
+    },
+    [apiZones, damageDraftsByOrder, mergeApiOrder, overlaysByFolio]
+  );
+
+  const refreshOrderById = useCallback(
+    async (orderId: string): Promise<UIOrder | null> => {
+      const fresh = await ordersApi.getById(orderId);
+      mergeApiOrder(fresh);
+      return mapApiOrder(fresh, apiZones, damageDraftsByOrder, overlaysByFolio);
+    },
+    [apiZones, damageDraftsByOrder, mergeApiOrder, overlaysByFolio]
+  );
+
+  const confirmPreReservation = useCallback(
+    async (orderId: string) => {
+      const updated = await ordersApi.confirm(orderId);
+      mergeApiOrder(updated);
+    },
+    [mergeApiOrder]
+  );
+
+  const cancelOrder = useCallback(
+    async (orderId: string) => {
+      const updated = await ordersApi.updateStatus(orderId, { status: 'cancelled' });
+      mergeApiOrder(updated);
+    },
+    [mergeApiOrder]
+  );
+
+  const resolveModification = useCallback(
+    (orderId: string, approved: boolean) => {
+      const target = apiOrders.find((o) => o.id === orderId);
+      if (!target) return;
+      const overlay = overlaysByFolio[target.folio];
+      if (!overlay?.modificationRequest) return;
+
+      const mod = overlay.modificationRequest;
+      setOverlaysByFolio((prev) => ({
+        ...prev,
+        [target.folio]: {
+          ...prev[target.folio],
+          modificationRequest: {
+            ...mod,
+            status: approved ? 'approved' : 'rejected',
+          },
+        },
+      }));
+
+      if (approved) {
+        setApiOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== orderId) return o;
+            const prevTotal = Number(o.totalAmount);
+            const prevBalance = Number(o.balanceDue);
+            const delta = mod.proposedTotal - prevTotal;
+            return {
+              ...o,
+              totalAmount: mod.proposedTotal.toFixed(2),
+              balanceDue: Math.max(0, prevBalance + delta).toFixed(2),
+              items: mod.proposedItems.map((pi) => ({
+                id: pi.id,
+                orderId: o.id,
+                productId: pi.productId,
+                quantity: pi.quantity,
+                unitPrice: pi.unitPrice.toFixed(2),
+                product: apiProducts.find((p) => p.id === pi.productId) ?? null,
+              })),
+            };
+          })
+        );
+      }
+    },
+    [apiOrders, apiProducts, overlaysByFolio]
+  );
+
+  const assignOrderLogistics = useCallback(
+    async (
+      orderId: string,
+      employeeId: string,
+      vehicleId: string,
+      scheduledAt?: string
+    ) => {
+      const target = apiOrders.find((o) => o.id === orderId);
+      const fallbackSchedule = target?.eventStart ?? new Date(Date.now() + 3600_000).toISOString();
+      const updated = await ordersApi.assign(orderId, {
+        employeeId,
+        vehicleId,
+        scheduledAt: scheduledAt ?? fallbackSchedule,
+      });
+      mergeApiOrder(updated);
+    },
+    [apiOrders, mergeApiOrder]
+  );
+
+  const closeOrder = useCallback(
+    async (orderId: string, damages?: CloseOrderDamageInput[], notes?: string) => {
+      const targetUi = orders.find((o) => o.id === orderId);
+      const payloadDamages: CloseOrderDamageInput[] =
+        damages ??
+        (targetUi?.damageReports ?? []).map((dr) => ({
+          productId: dr.productId,
+          type: dr.kind === 'damaged' ? 'broken' : 'lost',
+          quantity: dr.quantity,
+          notes: dr.notes,
+        }));
+
+      const updated = await ordersApi.close(orderId, {
+        damages: payloadDamages,
+        notes,
+      });
+      mergeApiOrder(updated);
+      setDamageDraftsByOrder((prev) => {
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+      await refreshAllData();
+    },
+    [mergeApiOrder, orders, refreshAllData]
+  );
+
+  const anonymizeCustomer = useCallback(
+    async (customerId: string) => {
+      const updatedCustomer = await customersApi.anonymize(customerId);
+      setApiOrders((prev) =>
+        prev.map((o) => (o.customerId === customerId ? { ...o, customer: updatedCustomer } : o))
+      );
+    },
+    []
+  );
+
+  const getEvidenceDownloadUrl = useCallback(async (fileKey: string) => {
+    const res = await storageApi.getDownloadUrl(fileKey);
+    return res.downloadUrl;
+  }, []);
+
+  const resolveEscalation = useCallback(
+    (orderId: string) => {
+      const target = apiOrders.find((o) => o.id === orderId);
+      if (!target) return;
+      setOverlaysByFolio((prev) => ({
+        ...prev,
+        [target.folio]: {
+          ...prev[target.folio],
+          escalated: false,
+        },
+      }));
+    },
+    [apiOrders]
+  );
+
+  const markAlertRead = useCallback((alertId: string) => {
+    setReadAlertIds((prev) => {
+      const next = new Set(prev);
+      next.add(alertId);
+      return next;
+    });
+  }, []);
+
+  // Catalog, Inventory & Logistics
+  const refreshProducts = useCallback(
+    async (filters?: {
+      category?: string;
+      search?: string;
+      includeInactive?: boolean;
+    }) => {
+      const res = await catalogApi.listProducts(filters);
+      setApiProducts(res);
+    },
+    []
+  );
+
+  const createCatalogProduct = useCallback(async (input: CreateProductRequest) => {
+    const created = await catalogApi.createProduct(input);
+    setApiProducts((prev) => [created, ...prev]);
+  }, []);
+
+  const addProduct = useCallback(
+    async (input: Omit<UIProduct, 'id'> & Partial<CreateProductRequest>) => {
+      await createCatalogProduct({
+        name: input.name,
+        category: input.category,
+        sku: input.sku ?? input.model,
+        description: input.description ?? undefined,
+        totalStock: input.totalQty,
+        dailyPrice: input.dailyPrice,
+        extraDayRate: input.extraDayRate,
+        bufferHours: input.bufferHours,
+        active: input.active ?? true,
+      });
+    },
+    [createCatalogProduct]
+  );
+
+  const updateCatalogProduct = useCallback(async (id: string, patch: UpdateProductRequest) => {
+    const updated = await catalogApi.updateProduct(id, patch);
+    setApiProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+  }, []);
+
+  const adjustInventory = useCallback(async (input: InventoryAdjustRequest) => {
+    const res = await inventoryApi.adjust(input);
+    setApiProducts((prev) => prev.map((p) => (p.id === res.product.id ? res.product : p)));
+    setRawLogs((prev) => [res.log, ...prev]);
+  }, []);
+
+  const adjustProductStock = useCallback(
+    async (
+      productId: string,
+      field: 'totalQty' | 'damagedQty' | 'missingQty',
+      delta: number
+    ) => {
+      if (delta === 0) return;
+      const absQty = Math.abs(delta);
+      const type: InventoryAdjustRequest['type'] =
+        field === 'damagedQty'
+          ? delta > 0
+            ? 'broken'
+            : 'repaired'
+          : field === 'missingQty'
+            ? 'lost'
+            : 'restocked';
+      await adjustInventory({
+        productId,
+        type,
+        quantity: absQty,
+        notes: 'Ajuste rápido desde inventario',
+      });
+    },
+    [adjustInventory]
+  );
+
+  const createShippingZone = useCallback(async (input: CreateShippingZoneRequest) => {
+    const created = await catalogApi.createShippingZone(input);
+    setApiZones((prev) => [created, ...prev]);
+  }, []);
+
+  const createVehicle = useCallback(async (input: CreateVehicleRequest) => {
+    const created = await catalogApi.createVehicle(input);
+    setApiVehicles((prev) => [created, ...prev]);
+  }, []);
+
+  const toggleVehicleStatus = useCallback((vehicleId: string) => {
+    const sequence: VehicleStatus[] = ['disponible', 'en_ruta', 'mantenimiento'];
+    setVehicleStatusOverrides((prev) => {
+      const current = prev[vehicleId] ?? 'disponible';
+      const next = sequence[(sequence.indexOf(current) + 1) % sequence.length];
+      return { ...prev, [vehicleId]: next };
+    });
+  }, []);
+
+  // Helper to apply optimistic transition locally & persist FIFO SQLite mutation
+  const queueOrderTransition = useCallback(
+    async (
+      fulfillmentId: string,
+      targetStatus: OrderStatus,
+      summary: string,
+      options?: {
+        notes?: string;
+        checklistData?: Record<string, unknown>;
+        checklistStatus?: 'pending' | 'in_progress' | 'completed';
+      }
+    ) => {
+      const f = fulfillments.find((x) => x.id === fulfillmentId);
+      const apiOrder = apiOrders.find((o) => o.id === (f?.orderId ?? ''));
+      if (!f || !apiOrder || !currentApiUser) return;
+
+      if (!canTransitionOrderStatus(apiOrder.status, targetStatus)) {
+        throw new ApiClientError(
+          409,
+          'INVALID_TRANSITION',
+          `Transición no permitida de "${apiOrder.status}" hacia "${targetStatus}".`
+        );
+      }
+
+      const clientMutationId = createMutationUuid();
+
+      // Optimistic order & fulfillment patch
+      setApiOrders((prev) =>
+        prev.map((o) => {
+          if (o.id !== apiOrder.id) return o;
+          const nextFulfillments =
+            targetStatus === 'in_pickup'
+              ? [
+                  {
+                    id: fulfillmentId,
+                    orderId: o.id,
+                    employeeId: currentApiUser.id,
+                    vehicleId: o.fulfillments?.[0]?.vehicleId ?? null,
+                    type: 'pickup' as const,
+                    scheduledAt: o.eventEnd,
+                    startedAt: new Date().toISOString(),
+                    checklistStatus: options?.checklistStatus ?? ('in_progress' as const),
+                    checklistData: options?.checklistData ?? null,
+                    employee: currentApiUser,
+                    vehicle: o.fulfillments?.[0]?.vehicle ?? null,
+                  },
+                  ...(o.fulfillments ?? []).filter((item) => item.id !== fulfillmentId),
+                ]
+              : (o.fulfillments ?? []).map((item) =>
+                  item.id === fulfillmentId
+                    ? {
+                        ...item,
+                        checklistStatus: options?.checklistStatus ?? item.checklistStatus,
+                        checklistData: options?.checklistData ?? item.checklistData,
+                      }
+                    : item
+                );
+
           return {
             ...o,
-            modificationRequest: { ...o.modificationRequest, status: 'rejected' },
+            status: targetStatus,
+            fulfillments: nextFulfillments,
           };
-        }
-        const diff = o.modificationRequest.proposedTotal - o.modificationRequest.originalTotal;
-        return {
-          ...o,
-          items: o.modificationRequest.proposedItems,
-          totalAmount: o.modificationRequest.proposedTotal,
-          balanceDue: o.balanceDue + diff,
-          modificationRequest: { ...o.modificationRequest, status: 'approved' },
-        };
-      })
-    );
-    setAlerts((prev) =>
-      prev.map((a) => (a.orderId === orderId && a.type === 'modification' ? { ...a, read: true } : a))
-    );
-  };
+        })
+      );
 
-  const assignOrderLogistics = (orderId: string, employeeId: string, vehicleId: string) => {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) return;
-
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? { ...o, status: 'assigned', assignedEmployeeId: employeeId, assignedVehicleId: vehicleId }
-          : o
-      )
-    );
-
-    const exists = fulfillments.some((f) => f.orderId === orderId);
-    if (!exists) {
-      const checklist = order.items.map((item, idx) => ({
-        id: `${orderId}-chk-${idx}`,
-        productId: item.productId,
-        name: item.name,
-        expectedQty: item.quantity,
-        checkedQty: item.quantity,
-        done: false,
-      }));
-      const newFulfillment: Fulfillment = {
-        id: `ful-${Date.now()}`,
-        orderId: order.id,
-        orderFolio: order.folio,
-        customerName: order.customer.name,
-        customerPhone: order.customer.phone,
-        eventAddress: order.eventAddress,
-        zoneName: order.zoneName,
-        lat: order.lat,
-        lng: order.lng,
-        taskType: 'delivery',
-        status: 'assigned',
-        vehicleId,
-        employeeId,
-        scheduledAt: order.blockedFrom,
-        scheduledTimeLabel: order.eventTimeLabel.split('–')[0]?.trim() || '10:00 AM',
-        notes: order.customer.notes,
-        loadingChecklist: checklist,
-        deliveryChecklist: checklist.map((c) => ({ ...c, id: `d-${c.id}` })),
-        pickupChecklist: [],
-        hasSignature: false,
-        damageReports: [],
-        evidences: [],
-        pendingSyncCount: 0,
+      const mutation: PersistedOutboxItem = {
+        clientMutationId,
+        tenantId: currentApiUser.tenantId,
+        orderId: apiOrder.id,
+        orderFolio: apiOrder.folio,
+        fulfillmentId,
+        kind: 'ORDER_STATUS',
+        summary,
+        payload: {
+          status: targetStatus,
+          notes: options?.notes,
+          checklistData: options?.checklistData,
+          checklistStatus: options?.checklistStatus,
+        },
+        status: 'queued',
+        retryCount: 0,
+        createdAt: new Date().toISOString(),
       };
-      setFulfillments((prev) => [newFulfillment, ...prev]);
-    }
-  };
 
-  const closeOrder = (orderId: string) => {
-    const target = orders.find((o) => o.id === orderId);
-    if (!target) return;
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status: 'closed', balanceDue: 0 } : o))
-    );
-    setFulfillments((prev) =>
-      prev.map((f) => (f.orderId === orderId ? { ...f, status: 'completed' } : f))
-    );
-    setAlerts((prev) =>
-      prev.map((a) => (a.orderId === orderId && a.type === 'damage_report' ? { ...a, read: true } : a))
-    );
-  };
+      await outboxStore.enqueue(mutation);
+      await loadOutboxForTenant(currentApiUser.tenantId);
 
-  const resolveEscalation = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, escalated: false } : o))
-    );
-    setAlerts((prev) =>
-      prev.map((a) => (a.orderId === orderId && a.type === 'escalated' ? { ...a, read: true } : a))
-    );
-  };
+      if (isOnline) {
+        void syncOutboxNow();
+      }
+    },
+    [apiOrders, currentApiUser, fulfillments, isOnline, loadOutboxForTenant, syncOutboxNow]
+  );
 
-  const markAlertRead = (alertId: string) => {
-    setAlerts((prev) => prev.map((a) => (a.id === alertId ? { ...a, read: true } : a)));
-  };
+  const toggleChecklistItem = useCallback(
+    (fulfillmentId: string, phase: 'loading' | 'delivery' | 'pickup', itemId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+      const list =
+        phase === 'loading'
+          ? route.loadingChecklist
+          : phase === 'delivery'
+            ? route.deliveryChecklist
+            : route.pickupChecklist;
+      const targetItem = list.find((i) => i.id === itemId);
+      if (!targetItem) return;
 
-  const addProduct = (input: Omit<Product, 'id'>) => {
-    const newProd: Product = { ...input, id: `prod-${Date.now()}` };
-    setProducts((prev) => [newProd, ...prev]);
-  };
+      const keyMap =
+        phase === 'loading'
+          ? 'loadingDone'
+          : phase === 'delivery'
+            ? 'deliveryDone'
+            : 'pickupDone';
 
-  const adjustProductStock = (
-    productId: string,
-    field: 'totalQty' | 'damagedQty' | 'missingQty',
-    delta: number
-  ) => {
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id !== productId) return p;
-        const nextVal = Math.max(0, p[field] + delta);
-        return { ...p, [field]: nextVal };
-      })
-    );
-  };
-
-  const toggleVehicleStatus = (vehicleId: string) => {
-    const order: Vehicle['status'][] = ['disponible', 'en_ruta', 'mantenimiento'];
-    setVehicles((prev) =>
-      prev.map((v) => {
-        if (v.id !== vehicleId) return v;
-        const next = order[(order.indexOf(v.status) + 1) % order.length];
-        return { ...v, status: next };
-      })
-    );
-  };
-
-  const toggleChecklistItem = (
-    fulfillmentId: string,
-    phase: 'loading' | 'delivery' | 'pickup',
-    itemId: string
-  ) => {
-    const key =
-      phase === 'loading'
-        ? 'loadingChecklist'
-        : phase === 'delivery'
-          ? 'deliveryChecklist'
-          : 'pickupChecklist';
-
-    setFulfillments((prev) =>
-      prev.map((f) => {
-        if (f.id !== fulfillmentId) return f;
+      setChecklistOverrides((prev) => {
+        const cur = prev[fulfillmentId] ?? {};
+        const currentPhaseMap = cur[keyMap] ?? {};
         return {
-          ...f,
-          [key]: f[key].map((item) => (item.id === itemId ? { ...item, done: !item.done } : item)),
+          ...prev,
+          [fulfillmentId]: {
+            ...cur,
+            [keyMap]: {
+              ...currentPhaseMap,
+              [targetItem.productId]: !targetItem.done,
+            },
+          },
         };
-      })
-    );
-  };
+      });
+    },
+    [fulfillments]
+  );
 
-  const updateChecklistQty = (
-    fulfillmentId: string,
-    phase: 'loading' | 'delivery' | 'pickup',
-    itemId: string,
-    qty: number
-  ) => {
-    const key =
-      phase === 'loading'
-        ? 'loadingChecklist'
-        : phase === 'delivery'
-          ? 'deliveryChecklist'
-          : 'pickupChecklist';
+  const updateChecklistQty = useCallback(
+    (
+      fulfillmentId: string,
+      _phase: 'loading' | 'delivery' | 'pickup',
+      itemId: string,
+      qty: number
+    ) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      const targetItem = route?.pickupChecklist.find((i) => i.id === itemId);
+      if (!targetItem) return;
 
-    setFulfillments((prev) =>
-      prev.map((f) => {
-        if (f.id !== fulfillmentId) return f;
+      setChecklistOverrides((prev) => {
+        const cur = prev[fulfillmentId] ?? {};
         return {
-          ...f,
-          [key]: f[key].map((item) =>
-            item.id === itemId ? { ...item, checkedQty: Math.max(0, qty) } : item
-          ),
+          ...prev,
+          [fulfillmentId]: {
+            ...cur,
+            pickupQty: {
+              ...(cur.pickupQty ?? {}),
+              [targetItem.productId]: Math.max(0, qty),
+            },
+          },
         };
-      })
-    );
-  };
+      });
+    },
+    [fulfillments]
+  );
 
-  const startLoading = (fulfillmentId: string) => {
-    const f = fulfillments.find((x) => x.id === fulfillmentId);
-    if (!f) return;
-    setFulfillments((prev) =>
-      prev.map((item) => (item.id === fulfillmentId ? { ...item, status: 'loading' } : item))
-    );
-    setOrders((prev) =>
-      prev.map((o) => (o.id === f.orderId ? { ...o, status: 'loading' } : o))
-    );
-  };
+  const startLoading = useCallback(
+    async (fulfillmentId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+      await queueOrderTransition(
+        fulfillmentId,
+        'loading',
+        `Inicio de carga en bodega · ${route.orderFolio}`,
+        { checklistStatus: 'in_progress' }
+      );
+    },
+    [fulfillments, queueOrderTransition]
+  );
 
-  const startRoute = (fulfillmentId: string) => {
-    const f = fulfillments.find((x) => x.id === fulfillmentId);
-    if (!f) return;
-    setFulfillments((prev) =>
-      prev.map((item) => (item.id === fulfillmentId ? { ...item, status: 'in_route' } : item))
-    );
-    setOrders((prev) =>
-      prev.map((o) => (o.id === f.orderId ? { ...o, status: 'in_route' } : o))
-    );
-    enqueueMutation(
-      fulfillmentId,
-      f.orderFolio,
-      'COMPLETE_LOADING',
-      `Carga completada y salida a ruta · ${f.orderFolio}`
-    );
-  };
+  const startRoute = useCallback(
+    async (fulfillmentId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+      const loadedItems = Object.fromEntries(
+        route.loadingChecklist.map((item) => [item.productId, item.done])
+      );
+      await queueOrderTransition(
+        fulfillmentId,
+        'in_route',
+        `Carga completada y salida a ruta · ${route.orderFolio}`,
+        {
+          checklistStatus: 'completed',
+          checklistData: { loadedItems },
+        }
+      );
+    },
+    [fulfillments, queueOrderTransition]
+  );
 
-  const addSimulatedEvidence = (
-    fulfillmentId: string,
-    type: EvidenceType,
-    label: string,
-    notes?: string
-  ) => {
-    const f = fulfillments.find((x) => x.id === fulfillmentId);
-    if (!f) return;
-    const ev = {
-      id: `ev-${Date.now()}`,
-      fulfillmentId,
-      type,
-      label,
-      notes,
-      timestamp: new Date().toISOString(),
-      localOnly: !isOnline,
-    };
-    setFulfillments((prev) =>
-      prev.map((item) =>
-        item.id === fulfillmentId ? { ...item, evidences: [ev, ...item.evidences] } : item
-      )
-    );
-    setOrders((prev) =>
-      prev.map((o) => (o.id === f.orderId ? { ...o, evidences: [ev, ...o.evidences] } : o))
-    );
-    enqueueMutation(
-      fulfillmentId,
-      f.orderFolio,
-      'UPLOAD_EVIDENCE',
-      `Evidencia (${type}): ${label}`,
-      `evidencia_${type}_${f.orderFolio.toLowerCase()}.jpg (310 KB)`
-    );
-  };
+  const startPickup = useCallback(
+    async (fulfillmentId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+      await queueOrderTransition(
+        fulfillmentId,
+        'in_pickup',
+        `Inicio de recolección en sitio · ${route.orderFolio}`,
+        { checklistStatus: 'in_progress' }
+      );
+    },
+    [fulfillments, queueOrderTransition]
+  );
 
-  const captureSignature = (fulfillmentId: string, signedBy: string) => {
-    setFulfillments((prev) =>
-      prev.map((item) =>
-        item.id === fulfillmentId
-          ? { ...item, hasSignature: true, signedBy: signedBy.trim() || item.customerName }
-          : item
-      )
-    );
-  };
+  const addPhotoEvidence = useCallback(
+    async (
+      fulfillmentId: string,
+      type: EvidenceType,
+      options: PhotoEvidenceOptions
+    ) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route || !currentApiUser) return;
 
-  const finishDelivery = (fulfillmentId: string) => {
-    const f = fulfillments.find((x) => x.id === fulfillmentId);
-    if (!f) return;
-    setFulfillments((prev) =>
-      prev.map((item) => (item.id === fulfillmentId ? { ...item, status: 'delivered' } : item))
-    );
-    setOrders((prev) =>
-      prev.map((o) => (o.id === f.orderId ? { ...o, status: 'delivered' } : o))
-    );
-    enqueueMutation(
-      fulfillmentId,
-      f.orderFolio,
-      'COMPLETE_DELIVERY',
-      `Entrega finalizada${!isOnline ? ' (en cola offline)' : ''} · ${f.orderFolio}`
-    );
-  };
+      const clientMutationId = createMutationUuid();
+      const capturedAt = new Date().toISOString();
+      const mimeType: SupportedImageMimeType = options.mimeType ?? 'image/jpeg';
 
-  const addDamageReport = (fulfillmentId: string, report: Omit<DamageReportItem, 'id'>) => {
-    const f = fulfillments.find((x) => x.id === fulfillmentId);
-    if (!f) return;
-    const item: DamageReportItem = { ...report, id: `dr-${Date.now()}` };
-    setFulfillments((prev) =>
-      prev.map((x) =>
-        x.id === fulfillmentId ? { ...x, damageReports: [item, ...x.damageReports] } : x
-      )
-    );
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === f.orderId ? { ...o, damageReports: [item, ...o.damageReports] } : o
-      )
-    );
-    const newLog: InventoryLog = {
-      id: `log-${Date.now()}`,
-      productId: report.productId,
-      productName: report.productName,
-      type: report.kind === 'damaged' ? 'damage' : 'missing',
-      quantityDelta: -report.quantity,
-      orderFolio: f.orderFolio,
-      reason: report.notes,
-      hasEvidence: report.hasPhoto,
-      createdAt: 'Ahora mismo',
-      authorName: currentUser?.name ?? 'Repartidor',
-    };
-    setInventoryLogs((prev) => [newLog, ...prev]);
-    enqueueMutation(
-      fulfillmentId,
-      f.orderFolio,
-      'REPORT_PICKUP_DAMAGE',
-      `Reporte ${report.kind === 'damaged' ? 'daño' : 'faltante'}: ${report.quantity} ${report.productName}`,
-      report.hasPhoto ? `damage_${f.orderFolio.toLowerCase()}.jpg (290 KB)` : null
-    );
-  };
+      // Optimistic evidence preview on order
+      setApiOrders((prev) =>
+        prev.map((o) =>
+          o.id === route.orderId
+            ? {
+                ...o,
+                evidences: [
+                  {
+                    id: `ev-${clientMutationId}`,
+                    orderId: o.id,
+                    fulfillmentId,
+                    fileKey: options.localPhotoUri ? `local://${clientMutationId}` : 'local://sim.jpg',
+                    evidenceType: type,
+                    uploadedBy: currentApiUser.id,
+                    capturedAt,
+                    metadata: {
+                      label: options.label,
+                      notes: options.notes,
+                      itemName: options.itemName,
+                      quantityAffected: options.quantityAffected,
+                      productId: options.productId,
+                      damageType: options.damageType,
+                    },
+                  },
+                  ...(o.evidences ?? []),
+                ],
+              }
+            : o
+        )
+      );
 
-  const finishPickupReport = (fulfillmentId: string) => {
-    const f = fulfillments.find((x) => x.id === fulfillmentId);
-    if (!f) return;
-    setFulfillments((prev) =>
-      prev.map((item) => (item.id === fulfillmentId ? { ...item, status: 'completed' } : item))
-    );
-    setOrders((prev) =>
-      prev.map((o) => (o.id === f.orderId ? { ...o, status: 'in_pickup' } : o))
-    );
-    enqueueMutation(
-      fulfillmentId,
-      f.orderFolio,
-      'REPORT_PICKUP_DAMAGE',
-      `Reporte final de recolección listo para cierre · ${f.orderFolio}`
-    );
-  };
+      const mutation: PersistedOutboxItem = {
+        clientMutationId,
+        tenantId: currentApiUser.tenantId,
+        orderId: route.orderId,
+        orderFolio: route.orderFolio,
+        fulfillmentId,
+        kind: 'UPLOAD_EVIDENCE',
+        summary: `Evidencia (${type}): ${options.label}`,
+        localPhotoUri: options.localPhotoUri,
+        payload: {
+          fulfillmentId,
+          evidenceType: type,
+          capturedAt,
+          mimeType,
+          metadata: {
+            label: options.label,
+            notes: options.notes,
+            itemName: options.itemName,
+            quantityAffected: options.quantityAffected,
+            productId: options.productId,
+            damageType: options.damageType,
+          },
+        },
+        status: 'queued',
+        retryCount: 0,
+        createdAt: capturedAt,
+      };
+
+      await outboxStore.enqueue(mutation);
+      await loadOutboxForTenant(currentApiUser.tenantId);
+
+      if (isOnline) {
+        void syncOutboxNow();
+      }
+    },
+    [currentApiUser, fulfillments, isOnline, loadOutboxForTenant, syncOutboxNow]
+  );
+
+  const addSimulatedEvidence = useCallback(
+    async (fulfillmentId: string, type: EvidenceType, label: string, notes?: string) => {
+      await addPhotoEvidence(fulfillmentId, type, { label, notes });
+    },
+    [addPhotoEvidence]
+  );
+
+  const captureSignature = useCallback((fulfillmentId: string, signedBy: string) => {
+    setChecklistOverrides((prev) => ({
+      ...prev,
+      [fulfillmentId]: {
+        ...(prev[fulfillmentId] ?? {}),
+        hasSignature: true,
+        signedBy: signedBy.trim() || 'Cliente',
+      },
+    }));
+  }, []);
+
+  const finishDelivery = useCallback(
+    async (fulfillmentId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+      await queueOrderTransition(
+        fulfillmentId,
+        'delivered',
+        `Entrega finalizada${!isOnline ? ' (en cola offline)' : ''} · ${route.orderFolio}`,
+        {
+          checklistStatus: 'completed',
+          checklistData: {
+            signedBy: route.signedBy,
+            deliveredItems: Object.fromEntries(
+              route.deliveryChecklist.map((i) => [i.productId, i.done])
+            ),
+          },
+        }
+      );
+    },
+    [fulfillments, isOnline, queueOrderTransition]
+  );
+
+  const addDamageReport = useCallback(
+    async (
+      fulfillmentId: string,
+      report: Omit<DamageReportItem, 'id'> & {
+        localPhotoUri?: string;
+        mimeType?: SupportedImageMimeType;
+      }
+    ) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+
+      const draft: DamageReportItem = {
+        id: `dr-${Date.now()}`,
+        productId: report.productId,
+        productName: report.productName,
+        kind: report.kind,
+        quantity: report.quantity,
+        notes: report.notes,
+        hasPhoto: report.hasPhoto,
+      };
+
+      setDamageDraftsByOrder((prev) => ({
+        ...prev,
+        [route.orderId]: [draft, ...(prev[route.orderId] ?? [])],
+      }));
+
+      await addPhotoEvidence(fulfillmentId, 'damage', {
+        label: `Incidencia: ${report.quantity} ${report.productName}`,
+        notes: report.notes,
+        localPhotoUri: report.localPhotoUri,
+        mimeType: report.mimeType,
+        productId: report.productId,
+        itemName: report.productName,
+        quantityAffected: report.quantity,
+        damageType: report.kind === 'damaged' ? 'broken' : 'lost',
+      });
+    },
+    [addPhotoEvidence, fulfillments]
+  );
+
+  const finishPickupReport = useCallback(
+    async (fulfillmentId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      const apiOrder = apiOrders.find((o) => o.id === (route?.orderId ?? ''));
+      if (!route || !apiOrder || !currentApiUser) return;
+
+      const pickupMap = Object.fromEntries(
+        route.pickupChecklist.map((i) => [i.productId, { checkedQty: i.checkedQty, done: i.done }])
+      );
+
+      if (apiOrder.status === 'delivered') {
+        await queueOrderTransition(
+          fulfillmentId,
+          'in_pickup',
+          `Reporte de recolección enviado · ${route.orderFolio}`,
+          { checklistStatus: 'completed', checklistData: { pickupMap } }
+        );
+      } else {
+        // Already in_pickup: update checklist state locally and flush pending outbox evidences
+        setApiOrders((prev) =>
+          prev.map((o) =>
+            o.id === apiOrder.id
+              ? {
+                  ...o,
+                  fulfillments: (o.fulfillments ?? []).map((item) =>
+                    item.id === fulfillmentId
+                      ? { ...item, checklistStatus: 'completed', checklistData: { pickupMap } }
+                      : item
+                  ),
+                }
+              : o
+          )
+        );
+        if (isOnline) {
+          await syncOutboxNow();
+        }
+      }
+    },
+    [apiOrders, currentApiUser, fulfillments, isOnline, queueOrderTransition, syncOutboxNow]
+  );
+
+  const clearAuthNotice = useCallback(() => {
+    setAuthNotice(null);
+  }, []);
 
   const value: AppContextValue = {
+    isHydrating,
+    isLoadingData,
     currentUser,
+    apiMode,
+    apiBaseUrl,
+    modePreference,
+    backendHealth,
+    authNotice,
+    clearAuthNotice,
+    configureBackend,
+    checkBackendHealth,
     loginAsRole,
     loginWithEmail,
     logout,
+    refreshAllData,
     users,
     products,
     packages,
@@ -549,23 +1295,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     inventoryLogs,
     outbox,
     isOnline,
+    networkConnected,
+    simulatedOffline,
     toggleOnline,
     isSyncing,
     syncOutboxNow,
+    retryOutboxItem,
+    removeOutboxItem,
+    clearSyncedOutbox,
+    quoteOrder,
+    preReserveOrder,
+    refreshOrderById,
     confirmPreReservation,
     cancelOrder,
     resolveModification,
     assignOrderLogistics,
     closeOrder,
+    anonymizeCustomer,
+    getEvidenceDownloadUrl,
     resolveEscalation,
     markAlertRead,
+    refreshProducts,
     addProduct,
+    createCatalogProduct,
+    updateCatalogProduct,
+    adjustInventory,
     adjustProductStock,
+    createShippingZone,
+    createVehicle,
     toggleVehicleStatus,
     toggleChecklistItem,
     updateChecklistQty,
     startLoading,
     startRoute,
+    startPickup,
+    addPhotoEvidence,
     addSimulatedEvidence,
     captureSignature,
     finishDelivery,

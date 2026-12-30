@@ -1,6 +1,10 @@
 import React from 'react';
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { GlassSurface } from '@/components/GlassSurface';
 import { Colors, Radii, Spacing } from '@/constants/theme';
@@ -10,6 +14,7 @@ interface CardProps {
   style?: StyleProp<ViewStyle>;
   highContrast?: boolean;
   elevated?: boolean;
+  borderRadius?: number;
   onPress?: () => void;
 }
 
@@ -20,23 +25,27 @@ export function Card({
   style,
   highContrast = false,
   elevated = false,
+  borderRadius = Radii.lg,
   onPress,
 }: CardProps) {
   const scale = useSharedValue(1);
+  const opacity = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
+    opacity: opacity.value,
   }));
 
   const flatStyle = StyleSheet.flatten(style) ?? {};
   const customBorderColor = flatStyle.borderColor;
+  const customBg = typeof flatStyle.backgroundColor === 'string' ? flatStyle.backgroundColor : undefined;
 
   const surface = (
     <GlassSurface
       variant={elevated ? 'elevated' : 'regular'}
+      tintColor={customBg ?? (highContrast ? Colors.fieldCard : undefined)}
       interactive={Boolean(onPress)}
-      borderRadius={Radii.lg}
-      intensity={highContrast ? 64 : 52}
+      borderRadius={borderRadius}
       style={[
         highContrast && styles.highContrastBorder,
         customBorderColor ? { borderColor: customBorderColor } : null,
@@ -53,10 +62,12 @@ export function Card({
       <AnimatedPressable
         onPress={onPress}
         onPressIn={() => {
-          scale.set(withSpring(0.985, { damping: 18, stiffness: 320 }));
+          scale.set(withTiming(0.988, { duration: 100 }));
+          opacity.set(withTiming(0.9, { duration: 100 }));
         }}
         onPressOut={() => {
-          scale.set(withSpring(1, { damping: 18, stiffness: 320 }));
+          scale.set(withTiming(1, { duration: 150 }));
+          opacity.set(withTiming(1, { duration: 150 }));
         }}
         style={animatedStyle}
       >
@@ -70,11 +81,11 @@ export function Card({
 
 const styles = StyleSheet.create({
   content: {
-    padding: Spacing.lg,
-    gap: Spacing.sm,
+    padding: Spacing.lg + 2,
+    gap: Spacing.sm + 2,
   },
   highContrastBorder: {
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.fieldBorder,
   },
 });

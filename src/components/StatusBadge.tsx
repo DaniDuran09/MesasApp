@@ -34,9 +34,17 @@ export function Badge({ label, bg, text, border, large = false, style }: StatusB
   );
 }
 
-export function OrderStatusBadge({ status, style }: { status: OrderStatus; style?: ViewStyle }) {
+export function OrderStatusBadge({
+  status,
+  large = false,
+  style,
+}: {
+  status: OrderStatus;
+  large?: boolean;
+  style?: ViewStyle;
+}) {
   const meta = ORDER_STATUS_META[status];
-  return <Badge {...meta} style={style} />;
+  return <Badge {...meta} large={large} style={style} />;
 }
 
 export function FulfillmentStatusBadge({
@@ -55,22 +63,22 @@ export function FulfillmentStatusBadge({
 const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
-    paddingHorizontal: Spacing.sm + 2,
+    paddingHorizontal: Spacing.sm + 3,
     paddingVertical: 4,
     borderRadius: Radii.pill,
     borderWidth: 1,
   },
   badgeLarge: {
-    paddingHorizontal: Spacing.md,
-    paddingVertical: 6,
+    paddingHorizontal: Spacing.md + 2,
+    paddingVertical: 5,
   },
   text: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
-    letterSpacing: 0.1,
+    letterSpacing: 0.25,
   },
   textLarge: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

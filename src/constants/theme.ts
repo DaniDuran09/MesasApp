@@ -1,68 +1,109 @@
 import type { OrderStatus } from '@/types';
 
 export const Colors = {
-  // Brand / Indigo-Blue accent
-  primary: '#2563EB',
-  primaryDark: '#1D4ED8',
-  primarySoft: '#EFF6FF',
-  primaryBorder: '#BFDBFE',
-  indigo: '#4F46E5',
-  indigoSoft: '#EEF2FF',
+  // Deep Dark Glassmorphism Canvas
+  background: '#0A0A0A',
+  backgroundSecondary: '#121212',
+  surface: 'rgba(255, 255, 255, 0.08)',
+  surfaceElevated: 'rgba(255, 255, 255, 0.12)',
+  surfaceSecondary: 'rgba(255, 255, 255, 0.05)',
+  surfaceSolid: '#151518',
+  surfaceSubtle: 'rgba(255, 255, 255, 0.05)',
+  secondary: 'rgba(255, 255, 255, 0.08)',
 
-  // Light modern neutrals
-  background: '#F4F6FA',
-  surface: '#FFFFFF',
-  surfaceSubtle: '#F8FAFC',
-  border: '#E2E8F0',
-  borderStrong: '#CBD5E1',
+  // Crisp translucent hairlines
+  border: 'rgba(255, 255, 255, 0.12)',
+  borderSubtle: 'rgba(255, 255, 255, 0.08)',
+  borderStrong: 'rgba(255, 255, 255, 0.22)',
 
-  // Text
-  text: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
-  textInverse: '#FFFFFF',
+  // Contrasting light detail/profile header palette
+  lightHeader: '#F2F2F2',
+  lightHeaderBorder: '#E4E4E7',
+  lightHeaderText: '#0E0E10',
+  lightHeaderSub: '#636366',
+  darkPill: '#0E0E10',
+  darkPillBorder: 'rgba(255, 255, 255, 0.16)',
 
-  // Semantic
-  success: '#16A34A',
-  successSoft: '#F0FDF4',
-  successBorder: '#BBF7D0',
-  successDark: '#15803D',
+  // Typography
+  text: '#F7F7F8',
+  textSecondary: '#A1A1AA',
+  textMuted: '#71717A',
+  textInverse: '#0A0A0A',
+  textOnColor: '#FFFFFF',
 
-  warning: '#D97706',
-  warningSoft: '#FFFBEB',
-  warningBorder: '#FDE68A',
-  warningDark: '#B45309',
+  // High-contrast Primary & Brand Lilac / Pink Pastel Gradient
+  primary: '#F4F4F5',
+  primaryDark: '#C4B5FD', // Soft pastel lilac link / highlight on dark
+  primaryPressed: '#D4D4D8',
+  primarySoft: 'rgba(196, 181, 253, 0.16)',
+  primaryBorder: 'rgba(196, 181, 253, 0.36)',
 
-  danger: '#DC2626',
-  dangerSoft: '#FEF2F2',
-  dangerBorder: '#FECACA',
-  dangerDark: '#B91C1C',
+  lilac: '#C4B5FD',
+  pink: '#F472B6',
+  brandGradient: ['#C4B5FD', '#F472B6'] as const,
+  brandGradientSoft: ['rgba(196, 181, 253, 0.24)', 'rgba(244, 114, 182, 0.18)'] as const,
 
-  info: '#0284C7',
-  infoSoft: '#F0F9FF',
-  infoBorder: '#BAE6FD',
+  // Sky Blue (Event dates, schedule windows, delivery info)
+  sky: '#7DD3FC',
+  skySoft: 'rgba(125, 211, 252, 0.16)',
+  skyBorder: 'rgba(125, 211, 252, 0.36)',
+  indigo: '#7DD3FC',
+  indigoSoft: 'rgba(125, 211, 252, 0.16)',
 
-  purple: '#7C3AED',
-  purpleSoft: '#F5F3FF',
-  purpleBorder: '#DDD6FE',
+  // Coral / Orange (Urgent alerts, pre_reserved expiring, escalations, in_route)
+  coral: '#FF7E55',
+  coralStrong: '#FF6B4A',
+  coralWarm: '#FF9A62',
+  coralSoft: 'rgba(255, 107, 74, 0.18)',
+  coralBorder: 'rgba(255, 126, 85, 0.38)',
 
-  // High contrast tokens for Employee / field mode
-  fieldBg: '#EAF0F8',
-  fieldCard: 'rgba(255, 255, 255, 0.82)',
-  fieldBorder: 'rgba(15, 23, 42, 0.22)',
-  fieldActionPrimary: '#1D4ED8',
-  fieldActionSuccess: '#15803D',
-  fieldActionWarning: '#B45309',
-  fieldActionDanger: '#B91C1C',
+  // Mint / Pastel Green (Confirmed, available stock, active drivers)
+  mint: '#6EE7B7',
+  mintStrong: '#34D399',
+  mintSoft: 'rgba(110, 231, 183, 0.16)',
+  mintBorder: 'rgba(110, 231, 183, 0.36)',
 
-  // Apple Liquid Glass tokens
-  glassSurface: 'rgba(255, 255, 255, 0.64)',
-  glassSurfaceStrong: 'rgba(255, 255, 255, 0.82)',
-  glassSurfaceSubtle: 'rgba(255, 255, 255, 0.44)',
-  glassBorder: 'rgba(255, 255, 255, 0.85)',
-  glassBorderSubtle: 'rgba(148, 163, 184, 0.24)',
-  glassDarkSurface: 'rgba(15, 23, 42, 0.78)',
-  glassDarkBorder: 'rgba(255, 255, 255, 0.22)',
+  // Semantic state tokens
+  success: '#34D399',
+  successSoft: 'rgba(110, 231, 183, 0.16)',
+  successBorder: 'rgba(110, 231, 183, 0.36)',
+  successDark: '#6EE7B7',
+
+  warning: '#FF8552',
+  warningSoft: 'rgba(255, 133, 82, 0.18)',
+  warningBorder: 'rgba(255, 154, 98, 0.38)',
+  warningDark: '#FF9A62',
+
+  danger: '#FF5A4E',
+  dangerSoft: 'rgba(255, 90, 78, 0.18)',
+  dangerBorder: 'rgba(255, 107, 94, 0.40)',
+  dangerDark: '#FF7B72',
+
+  info: '#7DD3FC',
+  infoSoft: 'rgba(125, 211, 252, 0.16)',
+  infoBorder: 'rgba(125, 211, 252, 0.36)',
+
+  purple: '#C4B5FD',
+  purpleSoft: 'rgba(196, 181, 253, 0.16)',
+  purpleBorder: 'rgba(196, 181, 253, 0.36)',
+
+  // Field / driver high-visibility tokens
+  fieldBg: '#0A0A0A',
+  fieldCard: 'rgba(255, 255, 255, 0.09)',
+  fieldBorder: 'rgba(255, 255, 255, 0.20)',
+  fieldActionPrimary: '#F7F7F8',
+  fieldActionSuccess: '#34D399',
+  fieldActionWarning: '#FF8552',
+  fieldActionDanger: '#FF5A4E',
+
+  // Glass surface compatibility aliases
+  glassSurface: 'rgba(255, 255, 255, 0.08)',
+  glassSurfaceStrong: 'rgba(255, 255, 255, 0.13)',
+  glassSurfaceSubtle: 'rgba(255, 255, 255, 0.05)',
+  glassBorder: 'rgba(255, 255, 255, 0.12)',
+  glassBorderSubtle: 'rgba(255, 255, 255, 0.08)',
+  glassDarkSurface: 'rgba(16, 16, 20, 0.84)',
+  glassDarkBorder: 'rgba(255, 255, 255, 0.14)',
 } as const;
 
 export const Spacing = {
@@ -76,33 +117,78 @@ export const Spacing = {
 } as const;
 
 export const Radii = {
-  sm: 10,
-  md: 14,
-  lg: 20,
-  xl: 26,
+  sm: 12,
+  md: 18,
+  lg: 24,
+  xl: 28,
+  xxl: 32,
   pill: 999,
+} as const;
+
+export const Typography = {
+  pageTitle: {
+    fontSize: 26,
+    fontWeight: '700' as const,
+    color: Colors.text,
+    letterSpacing: -0.5,
+    lineHeight: 32,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700' as const,
+    color: Colors.text,
+    letterSpacing: -0.2,
+    lineHeight: 22,
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700' as const,
+    color: Colors.text,
+    lineHeight: 21,
+  },
+  body: {
+    fontSize: 14,
+    fontWeight: '400' as const,
+    color: Colors.text,
+    lineHeight: 20,
+  },
+  caption: {
+    fontSize: 13,
+    fontWeight: '400' as const,
+    color: Colors.textSecondary,
+    lineHeight: 18,
+  },
+  overline: {
+    fontSize: 11,
+    fontWeight: '700' as const,
+    color: Colors.textSecondary,
+    letterSpacing: 0.9,
+  },
+  numeric: {
+    fontVariant: ['tabular-nums'] as ('tabular-nums')[],
+  },
 } as const;
 
 export const Shadow = {
   card: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 20,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
     elevation: 3,
   },
   elevated: {
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.12,
-    shadowRadius: 28,
-    elevation: 7,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.44,
+    shadowRadius: 24,
+    elevation: 6,
   },
   glassRim: {
-    shadowColor: '#1E3A8A',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.08,
-    shadowRadius: 24,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.36,
+    shadowRadius: 18,
     elevation: 4,
   },
 } as const;
@@ -117,45 +203,45 @@ export interface StatusMeta {
 export const ORDER_STATUS_META: Record<OrderStatus, StatusMeta> = {
   draft: {
     label: 'Borrador',
-    bg: 'rgba(241, 245, 249, 0.85)',
-    text: '#475569',
-    border: 'rgba(148, 163, 184, 0.4)',
+    bg: 'rgba(255, 255, 255, 0.08)',
+    text: Colors.textSecondary,
+    border: Colors.border,
   },
   pre_reserved: {
-    label: 'Pre-reservado',
-    bg: Colors.warningSoft,
-    text: Colors.warningDark,
-    border: Colors.warningBorder,
+    label: 'PRE-RESERVADO',
+    bg: Colors.coralSoft,
+    text: Colors.coralWarm,
+    border: Colors.coralBorder,
   },
   confirmed: {
     label: 'Confirmado',
-    bg: Colors.primarySoft,
-    text: Colors.primaryDark,
-    border: Colors.primaryBorder,
+    bg: Colors.mintSoft,
+    text: Colors.mint,
+    border: Colors.mintBorder,
   },
   assigned: {
     label: 'Asignado',
-    bg: Colors.indigoSoft,
-    text: Colors.indigo,
-    border: '#C7D2FE',
+    bg: Colors.skySoft,
+    text: Colors.sky,
+    border: Colors.skyBorder,
   },
   loading: {
     label: 'En carga',
-    bg: Colors.infoSoft,
-    text: Colors.info,
-    border: Colors.infoBorder,
+    bg: Colors.skySoft,
+    text: Colors.sky,
+    border: Colors.skyBorder,
   },
   in_route: {
     label: 'En ruta',
-    bg: Colors.purpleSoft,
-    text: Colors.purple,
-    border: Colors.purpleBorder,
+    bg: Colors.coralSoft,
+    text: Colors.coralWarm,
+    border: Colors.coralBorder,
   },
   delivered: {
     label: 'Entregado',
-    bg: Colors.successSoft,
-    text: Colors.successDark,
-    border: Colors.successBorder,
+    bg: Colors.mintSoft,
+    text: Colors.mint,
+    border: Colors.mintBorder,
   },
   in_pickup: {
     label: 'En recolección',
@@ -165,9 +251,9 @@ export const ORDER_STATUS_META: Record<OrderStatus, StatusMeta> = {
   },
   closed: {
     label: 'Cerrado',
-    bg: '#F1F5F9',
-    text: '#334155',
-    border: Colors.borderStrong,
+    bg: 'rgba(255, 255, 255, 0.07)',
+    text: Colors.textSecondary,
+    border: Colors.border,
   },
   expired: {
     label: 'Vencido',
@@ -177,48 +263,48 @@ export const ORDER_STATUS_META: Record<OrderStatus, StatusMeta> = {
   },
   cancelled: {
     label: 'Cancelado',
-    bg: '#F1F5F9',
-    text: '#64748B',
+    bg: 'rgba(255, 255, 255, 0.07)',
+    text: Colors.textSecondary,
     border: Colors.border,
   },
 };
 
 export const FULFILLMENT_STATUS_META = {
   assigned: {
-    label: 'Por cargar',
-    bg: Colors.indigoSoft,
-    text: Colors.indigo,
-    border: '#C7D2FE',
+    label: 'POR CARGAR',
+    bg: Colors.skySoft,
+    text: Colors.sky,
+    border: Colors.skyBorder,
   },
   loading: {
-    label: 'En carga',
-    bg: Colors.infoSoft,
-    text: Colors.info,
-    border: Colors.infoBorder,
+    label: 'EN CARGA',
+    bg: Colors.coralSoft,
+    text: Colors.coralWarm,
+    border: Colors.coralBorder,
   },
   in_route: {
-    label: 'En ruta',
-    bg: Colors.purpleSoft,
-    text: Colors.purple,
-    border: Colors.purpleBorder,
+    label: 'EN RUTA',
+    bg: Colors.coralSoft,
+    text: Colors.coralWarm,
+    border: Colors.coralBorder,
   },
   delivered: {
-    label: 'Entregado',
-    bg: Colors.successSoft,
-    text: Colors.successDark,
-    border: Colors.successBorder,
+    label: 'ENTREGADO',
+    bg: Colors.mintSoft,
+    text: Colors.mint,
+    border: Colors.mintBorder,
   },
   in_pickup: {
-    label: 'En recolección',
+    label: 'EN RECOLECCIÓN',
     bg: Colors.warningSoft,
     text: Colors.warningDark,
     border: Colors.warningBorder,
   },
   completed: {
-    label: 'Completado',
-    bg: '#F1F5F9',
-    text: '#334155',
-    border: Colors.borderStrong,
+    label: 'COMPLETADO',
+    bg: 'rgba(255, 255, 255, 0.08)',
+    text: Colors.textSecondary,
+    border: Colors.border,
   },
 } as const;
 

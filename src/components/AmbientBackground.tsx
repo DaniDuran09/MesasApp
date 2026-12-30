@@ -1,6 +1,8 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+
+import { Colors } from '@/constants/theme';
 
 interface AmbientBackgroundProps {
   children: React.ReactNode;
@@ -8,43 +10,37 @@ interface AmbientBackgroundProps {
 }
 
 export function AmbientBackground({ children, variant = 'default' }: AmbientBackgroundProps) {
-  const isField = variant === 'field';
-
   return (
     <View style={styles.root}>
       <LinearGradient
-        colors={
-          isField
-            ? ['#E9F0FA', '#F2F6FC', '#E6EEF9']
-            : ['#EEF4FF', '#F6F8FC', '#F2EEFF']
-        }
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        colors={['#0A0A0A', '#0E0E11', '#121212']}
+        start={{ x: 0.2, y: 0 }}
+        end={{ x: 0.8, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
 
-      {/* Subtle atmospheric light orbs for glass refraction */}
+      {/* Subtle ambient light halos so glassmorphic layers refract subtle depth */}
       <View
         pointerEvents="none"
         style={[
-          styles.orbTopRight,
-          { backgroundColor: isField ? 'rgba(59, 130, 246, 0.14)' : 'rgba(99, 102, 241, 0.14)' },
+          styles.orbTopLeft,
+          {
+            backgroundColor:
+              variant === 'field' ? 'rgba(125, 211, 252, 0.09)' : 'rgba(196, 181, 253, 0.09)',
+          },
         ]}
       />
       <View
         pointerEvents="none"
         style={[
-          styles.orbMidLeft,
-          { backgroundColor: isField ? 'rgba(14, 165, 233, 0.10)' : 'rgba(56, 189, 248, 0.12)' },
+          styles.orbMidRight,
+          {
+            backgroundColor:
+              variant === 'field' ? 'rgba(110, 231, 183, 0.07)' : 'rgba(255, 107, 74, 0.07)',
+          },
         ]}
       />
-      <View
-        pointerEvents="none"
-        style={[
-          styles.orbBottomRight,
-          { backgroundColor: isField ? 'rgba(16, 185, 129, 0.08)' : 'rgba(168, 85, 247, 0.09)' },
-        ]}
-      />
+      <View pointerEvents="none" style={styles.orbBottom} />
 
       {children}
     </View>
@@ -54,30 +50,32 @@ export function AmbientBackground({ children, variant = 'default' }: AmbientBack
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#F3F6FB',
+    backgroundColor: Colors.background,
+    overflow: 'hidden',
   },
-  orbTopRight: {
+  orbTopLeft: {
     position: 'absolute',
-    top: -90,
-    right: -80,
+    top: -120,
+    left: -90,
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+  },
+  orbMidRight: {
+    position: 'absolute',
+    top: 240,
+    right: -130,
     width: 280,
     height: 280,
     borderRadius: 140,
   },
-  orbMidLeft: {
+  orbBottom: {
     position: 'absolute',
-    top: '34%',
-    left: -110,
-    width: 240,
-    height: 240,
-    borderRadius: 120,
-  },
-  orbBottomRight: {
-    position: 'absolute',
-    bottom: -80,
-    right: -60,
-    width: 260,
-    height: 260,
-    borderRadius: 130,
+    bottom: -140,
+    left: 40,
+    width: 300,
+    height: 300,
+    borderRadius: 150,
+    backgroundColor: 'rgba(244, 114, 182, 0.05)',
   },
 });

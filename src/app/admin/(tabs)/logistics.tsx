@@ -1,193 +1,681 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AmbientBackground } from '@/components/AmbientBackground';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
+import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
+import { ModalSheet } from '@/components/ModalSheet';
 import { Badge } from '@/components/StatusBadge';
-import { Colors, formatMXN, Radii, Spacing } from '@/constants/theme';
+import { WarmInput } from '@/components/WarmInput';
+import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
+import { ApiClientError } from '@/types/api';
+
+const VEHICLE_STATUS_META = {
+  disponible: {
+    label: 'Disponible',
+    bg: Colors.mintSoft,
+    text: Colors.mint,
+    border: Colors.mintBorder,
+  },
+  en_ruta: {
+    label: 'En ruta',
+    bg: Colors.coralSoft,
+    text: Colors.coralWarm,
+    border: Colors.coralBorder,
+  },
+  mantenimiento: {
+    label: 'Mantenimiento',
+    bg: Colors.warningSoft,
+    text: Colors.warningDark,
+    border: Colors.warningBorder,
+  },
+} as const;
 
 export default function AdminLogisticsScreen() {
   const router = useRouter();
-  const { users, vehicles, shippingZones, fulfillments, toggleVehicleStatus, logout, loginAsRole } =
-    useApp();
+  const {
+    currentUser,
+    apiMode,
+    vehicles,
+    users,
+    shippingZones,
+    fulfillments,
+    toggleVehicleStatus,
+    createShippingZone,
+    createVehicle,
+    loginAsRole,
+    logout,
+  } = useApp();
+
   const employees = users.filter((u) => u.role === 'employee');
+
+  const [vehModalOpen, setVehModalOpen] = useState(false);
+  const [vehPlates, setVehPlates] = useState('');
+  const [vehModel, setVehModel] = useState('');
+  const [vehCapacity, setVehCapacity] = useState('');
+  const [vehDriverId, setVehDriverId] = useState('');
+  const [savingVeh, setSavingVeh] = useState(false);
+  const [vehError, setVehError] = useState<string | null>(null);
+
+  const [zoneModalOpen, setZoneModalOpen] = useState(false);
+  const [zoneName, setZoneName] = useState('');
+  const [zonePostalCodes, setZonePostalCodes] = useState('44100, 44140');
+  const [zoneNeighborhoods, setZoneNeighborhoods] = useState('Americana, Centro');
+  const [zoneFlatFee, setZoneFlatFee] = useState('300');
+  const [zoneExtraKmFee, setZoneExtraKmFee] = useState('20');
+  const [zoneManeuverFee, setZoneManeuverFee] = useState('150');
+  const [savingZone, setSavingZone] = useState(false);
+  const [zoneError, setZoneError] = useState<string | null>(null);
+
+  const handleSaveVehicle = async () => {
+    if (!vehPlates.trim() || !vehModel.trim()) {
+      setVehError('Placas y modelo son obligatorios.');
+      return;
+    }
+    setSavingVeh(true);
+    setVehError(null);
+    try {
+      await createVehicle({
+        plates: vehPlates.trim().toUpperCase(),
+        model: vehModel.trim(),
+        capacityNotes: vehCapacity.trim() || undefined,
+        defaultDriverId: vehDriverId || undefined,
+      });
+      setVehPlates('');
+      setVehModel('');
+      setVehCapacity('');
+      setVehDriverId('');
+      setVehModalOpen(false);
+    } catch (err) {
+      setVehError(err instanceof ApiClientError ? err.message : 'Error al registrar vehículo.');
+    } finally {
+      setSavingVeh(false);
+    }
+  };
+
+  const handleSaveZone = async () => {
+    if (!zoneName.trim()) {
+      setZoneError('El nombre de la zona es obligatorio.');
+      return;
+    }
+    setSavingZone(true);
+    setZoneError(null);
+    try {
+      const postalCodes = zonePostalCodes
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const neighborhoods = zoneNeighborhoods
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await createShippingZone({
+        name: zoneName.trim(),
+        postalCodes,
+        neighborhoods,
+        flatFee: Number.parseFloat(zoneFlatFee) || 0,
+        extraKmFee: Number.parseFloat(zoneExtraKmFee) || 0,
+        maneuverFee: Number.parseFloat(zoneManeuverFee) || 0,
+      });
+      setZoneName('');
+      setZoneModalOpen(false);
+    } catch (err) {
+      setZoneError(err instanceof ApiClientError ? err.message : 'Error al crear zona de flete.');
+    } finally {
+      setSavingZone(false);
+    }
+  };
 
   return (
     <AmbientBackground>
-      <SafeAreaView style={styles.safeArea} edges={['top']}>
-        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
-            <Text style={styles.title}>Logística y flotilla</Text>
-            <Text style={styles.subtitle}>Vehículos, repartidores y zonas de flete</Text>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Contrasting Light Reference Header (#F2F2F2) */}
+        <SafeAreaView edges={['top']} style={styles.lightHeader}>
+          <View style={styles.lightHeaderBar}>
+            <Pressable
+              onPress={() => router.push('/admin')}
+              style={({ pressed }) => [styles.darkCircleBtn, pressed && { opacity: 0.78 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Volver al tablero"
+            >
+              <Icon name="back" size={18} color="#FFFFFF" />
+            </Pressable>
+
+            <View style={styles.lightHeaderCenter}>
+              <Text style={styles.lightHeaderTitle} numberOfLines={1}>
+                Perfil de Negocio
+              </Text>
+              <Text style={styles.lightHeaderHandle} numberOfLines={1}>
+                @{currentUser?.tenantSlug ?? 'eventos-la-estrella'}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                void loginAsRole('employee').then(() => router.replace('/employee'));
+              }}
+              style={({ pressed }) => [styles.darkPillBtn, pressed && { opacity: 0.82 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Cambiar a vista Repartidor"
+            >
+              <Text style={styles.darkPillText}>Modo Chofer</Text>
+            </Pressable>
           </View>
+        </SafeAreaView>
 
-          {/* Vehicles */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Flotilla ({vehicles.length})</Text>
-            {vehicles.map((vehicle) => {
-              const driver = employees.find((e) => e.id === vehicle.defaultEmployeeId);
-              const statusMeta =
-                vehicle.status === 'disponible'
-                  ? { label: 'Disponible', bg: Colors.successSoft, text: Colors.successDark, border: Colors.successBorder }
-                  : vehicle.status === 'en_ruta'
-                    ? { label: 'En ruta', bg: Colors.primarySoft, text: Colors.primaryDark, border: Colors.primaryBorder }
-                    : { label: 'Mantenimiento', bg: Colors.warningSoft, text: Colors.warningDark, border: Colors.warningBorder };
+        <View style={styles.bodyWrap}>
+          {/* Overlapping Floating Dark Glass Profile Card */}
+          <GlassSurface
+            variant="dark"
+            borderRadius={Radii.xl}
+            style={styles.heroCardOverlap}
+            contentStyle={styles.heroCardContent}
+          >
+            <View style={styles.heroProfileTop}>
+              <LinearGradient
+                colors={Colors.brandGradient}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.profileLogo}
+              >
+                <Icon name="store" size={24} color="#0A0A0A" />
+              </LinearGradient>
 
-              return (
-                <Card
-                  key={vehicle.id}
-                  onPress={() => toggleVehicleStatus(vehicle.id)}
-                >
-                  <View style={styles.rowBetween}>
-                    <View style={styles.rowLeft}>
-                      <View style={styles.iconBox}>
-                        <Icon name="truck" size={22} color={Colors.primaryDark} />
-                      </View>
-                      <View style={styles.flexText}>
-                        <Text style={styles.itemTitle} numberOfLines={2}>
-                          {vehicle.model}
-                        </Text>
-                        <Text style={styles.itemSub}>Placas: {vehicle.plates}</Text>
-                      </View>
-                    </View>
-                    <Badge {...statusMeta} style={styles.badgeNoShrink} />
-                  </View>
-                  <View style={styles.infoStrip}>
-                    <Text style={styles.infoText}>Capacidad: {vehicle.capacityLabel}</Text>
-                    <Text style={styles.infoText}>
-                      Chofer habitual: {driver ? driver.name : 'Sin asignar'}
-                    </Text>
-                    <Text style={styles.tapHint}>Toca la tarjeta para cambiar estado (demo)</Text>
-                  </View>
-                </Card>
-              );
-            })}
-          </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.profileName}>
+                  {currentUser?.tenantName ?? 'Eventos La Estrella'}
+                </Text>
+                <Text style={styles.profileSub} numberOfLines={1}>
+                  {currentUser?.name ?? 'Admin'} · {currentUser?.email ?? ''}
+                </Text>
+              </View>
 
-          {/* Employees */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Repartidores ({employees.length})</Text>
-            {employees.map((emp) => {
-              const assignedCount = fulfillments.filter((f) => f.employeeId === emp.id).length;
-              return (
-                <Card key={emp.id}>
-                  <View style={styles.rowBetween}>
-                    <View style={styles.rowLeft}>
-                      <View style={styles.avatar}>
-                        <Text style={styles.avatarText}>{emp.avatarInitials}</Text>
-                      </View>
-                      <View style={styles.flexText}>
-                        <Text style={styles.itemTitle} numberOfLines={1}>
-                          {emp.name}
-                        </Text>
-                        <Text style={styles.itemSub}>{emp.phone}</Text>
-                      </View>
-                    </View>
-                    <Badge
-                      label={`${assignedCount} ruta${assignedCount === 1 ? '' : 's'} hoy`}
-                      bg={Colors.indigoSoft}
-                      text={Colors.indigo}
-                      border="#C7D2FE"
-                      style={styles.badgeNoShrink}
-                    />
-                  </View>
-                </Card>
-              );
-            })}
-          </View>
-
-          {/* Shipping Zones */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Zonas de flete ({shippingZones.length})</Text>
-            {shippingZones.map((zone) => (
-              <Card key={zone.id}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.itemTitle}>{zone.name}</Text>
-                    <Text style={styles.itemSub}>CP: {zone.postalCodes.join(', ')}</Text>
-                  </View>
-                  <Text style={styles.feeText}>{formatMXN(zone.baseFee)}</Text>
-                </View>
-                <View style={styles.charges}>
-                  {zone.extraCharges.map((ch) => (
-                    <View key={ch.label} style={styles.chargeRow}>
-                      <Text style={styles.chargeLabel}>{ch.label}</Text>
-                      <Text style={styles.chargeAmt}>+{formatMXN(ch.amount)}</Text>
-                    </View>
-                  ))}
-                </View>
-              </Card>
-            ))}
-          </View>
-
-          {/* Demo session switcher */}
-          <Card elevated>
-            <Text style={styles.itemTitle}>Prueba rápida de roles</Text>
-            <Text style={styles.itemSub}>
-              Alterna al módulo de empleado o vuelve a la pantalla de inicio de sesión.
-            </Text>
-            <View style={styles.sessionBtns}>
-              <Button
-                label="Ver modo Empleado"
-                icon="truck"
-                variant="secondary"
-                fullWidth
+              <Pressable
                 onPress={() => {
-                  loginAsRole('employee');
-                  router.replace('/employee');
+                  void logout().then(() => router.replace('/login'));
                 }}
+                style={({ pressed }) => [styles.quickCircleBtn, pressed && { opacity: 0.78 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar sesión"
+              >
+                <Icon name="logout" size={17} color={Colors.text} />
+              </Pressable>
+            </View>
+
+            {/* 3 Core Business Metrics */}
+            <View style={styles.metricsRow}>
+              <View style={styles.metricBox}>
+                <Text style={styles.metricVal}>{vehicles.length}</Text>
+                <Text style={styles.metricLabel}>Vehículos</Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricBox}>
+                <Text style={styles.metricVal}>{employees.length}</Text>
+                <Text style={styles.metricLabel}>Repartidores</Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricBox}>
+                <Text style={styles.metricVal}>{shippingZones.length}</Text>
+                <Text style={styles.metricLabel}>Zonas flete</Text>
+              </View>
+            </View>
+
+            {/* Profile Pills */}
+            <View style={styles.pillsRow}>
+              <Badge
+                label={currentUser?.apiRole === 'superadmin' ? 'Superadmin' : 'Administrador'}
+                bg={Colors.primarySoft}
+                text={Colors.lilac}
+                border={Colors.primaryBorder}
               />
-              <Button
-                label="Cerrar sesión"
-                icon="logout"
-                variant="danger"
-                fullWidth
-                onPress={() => {
-                  logout();
-                  router.replace('/login');
-                }}
+              <Badge
+                label={apiMode === 'live' ? 'API Live HTTP' : 'Modo Local'}
+                bg={Colors.skySoft}
+                text={Colors.sky}
+                border={Colors.skyBorder}
+              />
+              <Badge
+                label="Operación Activa"
+                bg={Colors.mintSoft}
+                text={Colors.mint}
+                border={Colors.mintBorder}
               />
             </View>
+          </GlassSurface>
+
+          {/* Vehicles */}
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Flota y vehículos ({vehicles.length})</Text>
+            <Button
+              label="Nuevo"
+              icon="plus"
+              variant="brand"
+              pill
+              size="sm"
+              onPress={() => {
+                setVehError(null);
+                setVehModalOpen(true);
+              }}
+            />
+          </View>
+
+          {vehicles.map((veh) => {
+            const meta = VEHICLE_STATUS_META[veh.status];
+            return (
+              <Card key={veh.id}>
+                <View style={styles.rowBetween}>
+                  <View style={styles.rowLeft}>
+                    <View style={styles.iconFrame}>
+                      <Icon name="truck" size={19} color={Colors.text} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.itemTitle}>{veh.model}</Text>
+                      <Text style={styles.itemSub}>
+                        Placas {veh.plates} · {veh.capacityLabel}
+                      </Text>
+                    </View>
+                  </View>
+                  <Badge {...meta} />
+                </View>
+
+                <View style={styles.footerRow}>
+                  <Text style={styles.footerMeta}>
+                    {veh.defaultDriverName
+                      ? `Titular: ${veh.defaultDriverName}`
+                      : 'Sin chofer titular'}
+                  </Text>
+                  <Button
+                    label="Cambiar estado"
+                    variant="secondary"
+                    pill
+                    size="sm"
+                    onPress={() => toggleVehicleStatus(veh.id)}
+                  />
+                </View>
+              </Card>
+            );
+          })}
+
+          {/* Employees */}
+          <Text style={[styles.sectionTitle, { marginTop: Spacing.xs }]}>
+            Repartidores activos ({employees.length})
+          </Text>
+          {employees.map((emp) => {
+            const assignedCount = fulfillments.filter((f) => f.employeeId === emp.id).length;
+            return (
+              <Card key={emp.id}>
+                <View style={styles.rowBetween}>
+                  <View style={styles.rowLeft}>
+                    <View style={styles.driverAvatarWrap}>
+                      <View style={styles.iconFrame}>
+                        <Text style={styles.driverInitials}>{emp.avatarInitials}</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.activeDot,
+                          { backgroundColor: emp.active ? Colors.mintStrong : Colors.textMuted },
+                        ]}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.itemTitle}>{emp.name}</Text>
+                      <Text style={styles.itemSub}>
+                        {emp.phone} · {emp.email}
+                      </Text>
+                    </View>
+                  </View>
+                  <Badge
+                    label={`${assignedCount} ruta${assignedCount === 1 ? '' : 's'}`}
+                    bg={Colors.mintSoft}
+                    text={Colors.mint}
+                    border={Colors.mintBorder}
+                  />
+                </View>
+              </Card>
+            );
+          })}
+
+          {/* Shipping Zones */}
+          <View style={[styles.sectionHeader, { marginTop: Spacing.xs }]}>
+            <Text style={styles.sectionTitle}>Zonas de flete ({shippingZones.length})</Text>
+            <Button
+              label="Nueva zona"
+              icon="plus"
+              variant="secondary"
+              pill
+              size="sm"
+              onPress={() => {
+                setZoneError(null);
+                setZoneModalOpen(true);
+              }}
+            />
+          </View>
+
+          {shippingZones.map((zone) => (
+            <Card key={zone.id}>
+              <View style={styles.rowBetween}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.itemTitle}>{zone.name}</Text>
+                  <Text style={styles.itemSub}>CP: {zone.postalSummary}</Text>
+                  <Text style={styles.itemSub}>Colonias: {zone.neighborhoodsSummary}</Text>
+                </View>
+                <Badge
+                  label={formatMXN(zone.flatFee)}
+                  bg={Colors.skySoft}
+                  text={Colors.sky}
+                  border={Colors.skyBorder}
+                  large
+                />
+              </View>
+              <Text style={styles.zoneExtra}>
+                Km adicional: {formatMXN(zone.extraKmFee)}/km · Maniobra compleja:{' '}
+                {formatMXN(zone.maneuverFee)}
+              </Text>
+            </Card>
+          ))}
+
+          {/* Role Switcher Card */}
+          <Card elevated style={styles.switchCard}>
+            <View style={styles.rowLeft}>
+              <Icon name="swap" size={18} color={Colors.lilac} />
+              <Text style={styles.itemTitle}>Probar vista de Campo (Chofer)</Text>
+            </View>
+            <Text style={styles.itemSub}>
+              Cambia a la sesión de repartidor para probar checklists, cámara y cola offline
+              SQLite.
+            </Text>
+            <Button
+              label="Cambiar a modo Repartidor"
+              icon="truck"
+              variant="primary"
+              pill
+              fullWidth
+              onPress={() => {
+                void loginAsRole('employee').then(() => router.replace('/employee'));
+              }}
+            />
           </Card>
-        </ScrollView>
-      </SafeAreaView>
+        </View>
+      </ScrollView>
+
+      {/* Create Vehicle Modal */}
+      <ModalSheet
+        visible={vehModalOpen}
+        title="Nuevo vehículo"
+        subtitle="Registra una unidad de reparto en el catálogo"
+        onClose={() => setVehModalOpen(false)}
+      >
+        <WarmInput
+          label="Placas"
+          placeholder="Ej. JAL-8820"
+          value={vehPlates}
+          onChangeText={setVehPlates}
+          autoCapitalize="characters"
+        />
+        <WarmInput
+          label="Modelo"
+          placeholder="Ej. Toyota Hiace Carga"
+          value={vehModel}
+          onChangeText={setVehModel}
+        />
+        <WarmInput
+          label="Notas de capacidad"
+          placeholder="Ej. 180 sillas o 12 mesas redondas"
+          value={vehCapacity}
+          onChangeText={setVehCapacity}
+        />
+        {employees.length > 0 ? (
+          <View style={styles.formField}>
+            <Text style={styles.formLabel}>Chofer titular (opcional)</Text>
+            <View style={{ gap: 6 }}>
+              {employees.map((emp) => {
+                const active = vehDriverId === emp.id;
+                return (
+                  <Pressable
+                    key={emp.id}
+                    onPress={() => setVehDriverId(active ? '' : emp.id)}
+                    style={[styles.driverChip, active && styles.driverChipActive]}
+                  >
+                    <Icon
+                      name={active ? 'checkCircle' : 'user'}
+                      size={16}
+                      color={active ? Colors.lilac : Colors.textSecondary}
+                    />
+                    <Text style={styles.driverChipText}>{emp.name}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+        {vehError ? <Text style={styles.errorText}>{vehError}</Text> : null}
+        <Button
+          label={savingVeh ? 'Guardando...' : 'Registrar vehículo'}
+          icon="check"
+          variant="brand"
+          pill
+          fullWidth
+          size="lg"
+          loading={savingVeh}
+          onPress={handleSaveVehicle}
+        />
+      </ModalSheet>
+
+      {/* Create Shipping Zone Modal */}
+      <ModalSheet
+        visible={zoneModalOpen}
+        title="Nueva zona de flete"
+        subtitle="Configura tarifas de envío por CP y colonia"
+        onClose={() => setZoneModalOpen(false)}
+      >
+        <WarmInput
+          label="Nombre de zona"
+          placeholder="Ej. Sur / López Mateos"
+          value={zoneName}
+          onChangeText={setZoneName}
+        />
+        <WarmInput
+          label="Códigos Postales (separados por coma)"
+          placeholder="45600, 45608"
+          value={zonePostalCodes}
+          onChangeText={setZonePostalCodes}
+        />
+        <WarmInput
+          label="Colonias (separadas por coma)"
+          placeholder="Bugambilias, El Manantial"
+          value={zoneNeighborhoods}
+          onChangeText={setZoneNeighborhoods}
+        />
+        <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Tarifa base"
+            keyboardType="decimal-pad"
+            value={zoneFlatFee}
+            onChangeText={setZoneFlatFee}
+          />
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Km extra"
+            keyboardType="decimal-pad"
+            value={zoneExtraKmFee}
+            onChangeText={setZoneExtraKmFee}
+          />
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Maniobra"
+            keyboardType="decimal-pad"
+            value={zoneManeuverFee}
+            onChangeText={setZoneManeuverFee}
+          />
+        </View>
+        {zoneError ? <Text style={styles.errorText}>{zoneError}</Text> : null}
+        <Button
+          label={savingZone ? 'Creando zona...' : 'Guardar zona'}
+          icon="check"
+          variant="brand"
+          pill
+          fullWidth
+          size="lg"
+          loading={savingZone}
+          onPress={handleSaveZone}
+        />
+      </ModalSheet>
     </AmbientBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  scrollContent: {
+    paddingBottom: 116,
+  },
+  lightHeader: {
+    backgroundColor: Colors.lightHeader,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
+    paddingBottom: 46,
+    borderBottomLeftRadius: Radii.xl,
+    borderBottomRightRadius: Radii.xl,
+  },
+  lightHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  darkCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.darkPill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lightHeaderCenter: {
     flex: 1,
+    alignItems: 'center',
   },
-  content: {
-    padding: Spacing.lg,
-    paddingBottom: 112,
-    gap: Spacing.xl,
+  lightHeaderTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.lightHeaderText,
   },
-  header: {
-    gap: 2,
+  lightHeaderHandle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.lightHeaderSub,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: Colors.text,
-    letterSpacing: -0.5,
+  darkPillBtn: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 9,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.darkPill,
   },
-  subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
+  darkPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
-  section: {
+  bodyWrap: {
+    paddingHorizontal: Spacing.lg,
+    gap: Spacing.md + 2,
+  },
+  heroCardOverlap: {
+    marginTop: -28,
+  },
+  heroCardContent: {
+    padding: Spacing.lg + 2,
+    gap: Spacing.md + 2,
+  },
+  heroProfileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.md,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '800',
+  profileLogo: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileName: {
+    fontSize: 20,
+    fontWeight: '700',
     color: Colors.text,
+    letterSpacing: -0.3,
+  },
+  profileSub: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  quickCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surfaceSecondary,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderSubtle,
+    paddingVertical: Spacing.md,
+  },
+  metricBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  metricVal: {
+    ...Typography.numeric,
+    fontSize: 20,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  metricLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  metricDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: Colors.border,
+  },
+  pillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    marginTop: Spacing.xs,
+  },
+  sectionTitle: {
+    ...Typography.sectionTitle,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -200,95 +688,98 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.md,
     flex: 1,
-    minWidth: 0,
   },
-  flexText: {
-    flex: 1,
-    minWidth: 0,
-  },
-  badgeNoShrink: {
-    flexShrink: 0,
-  },
-  iconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: 'rgba(239, 246, 255, 0.85)',
-    borderWidth: 1,
-    borderColor: Colors.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatar: {
+  iconFrame: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: Colors.text,
+    backgroundColor: Colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: {
-    color: Colors.textInverse,
+  driverAvatarWrap: {
+    position: 'relative',
+  },
+  driverInitials: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  activeDot: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: '#0A0A0A',
   },
   itemTitle: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
     color: Colors.text,
   },
   itemSub: {
     fontSize: 12,
     color: Colors.textSecondary,
-    marginTop: 1,
-  },
-  infoStrip: {
-    backgroundColor: 'rgba(255, 255, 255, 0.5)',
-    borderRadius: Radii.md,
-    padding: Spacing.md,
-    gap: 3,
-    borderWidth: 1,
-    borderColor: Colors.glassBorder,
-  },
-  infoText: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    fontWeight: '600',
-  },
-  tapHint: {
-    fontSize: 11,
-    color: Colors.primaryDark,
-    fontWeight: '700',
     marginTop: 2,
+    lineHeight: 17,
   },
-  feeText: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: Colors.primaryDark,
-  },
-  charges: {
-    gap: 6,
-    paddingTop: Spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(148, 163, 184, 0.22)',
-  },
-  chargeRow: {
+  footerRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
+    paddingTop: Spacing.sm + 2,
   },
-  chargeLabel: {
-    fontSize: 13,
+  footerMeta: {
+    fontSize: 12,
+    fontWeight: '600',
     color: Colors.textSecondary,
-    flex: 1,
   },
-  chargeAmt: {
+  zoneExtra: {
+    ...Typography.numeric,
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  switchCard: {
+    marginTop: Spacing.xs,
+    borderColor: Colors.primaryBorder,
+  },
+  formField: {
+    gap: 6,
+  },
+  formLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  driverChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.sm + 3,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceSecondary,
+  },
+  driverChipActive: {
+    borderColor: Colors.lilac,
+    backgroundColor: Colors.primarySoft,
+  },
+  driverChipText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.text,
   },
-  sessionBtns: {
-    gap: Spacing.sm,
-    marginTop: 4,
+  errorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.dangerDark,
   },
 });
