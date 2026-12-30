@@ -16,15 +16,22 @@ import { useApp } from '@/features/auth/AppContext';
 
 export default function EmployeeRouteSheetScreen() {
   const router = useRouter();
-  const { currentUser, fulfillments, vehicles, outbox, isOnline, logout, loginAsRole } = useApp();
+  const { currentUser, fulfillments, vehicles, outbox, isOnline, logout } = useApp();
 
-  const myRoutes = fulfillments;
+  const isAdminSession =
+    currentUser?.role === 'admin' || currentUser?.apiRole === 'superadmin';
+  const myRoutes = fulfillments.filter((f) =>
+    currentUser ? f.employeeId === currentUser.id : true
+  );
   const deliveriesCount = myRoutes.filter((f) => f.taskType === 'delivery').length;
   const pickupsCount = myRoutes.filter((f) => f.taskType === 'pickup').length;
   const pendingOutbox = outbox.filter(
     (m) => m.status === 'pending' || m.status === 'failed' || m.status === 'syncing'
   ).length;
-  const myVehicle = vehicles[0];
+  const myVehicle =
+    vehicles.find((v) => v.id === myRoutes[0]?.vehicleId) ??
+    vehicles.find((v) => v.defaultDriverId === currentUser?.id) ??
+    vehicles[0];
 
   const openMaps = (lat: number, lng: number, address: string) => {
     const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
@@ -47,23 +54,38 @@ export default function EmployeeRouteSheetScreen() {
                   end={{ x: 1, y: 1 }}
                   style={styles.roleDot}
                 />
-                <Text style={styles.roleBadgeText}>HOJA DE RUTA DEL DÍA</Text>
+                <Text style={styles.roleBadgeText}>
+                  {isAdminSession ? 'HOJA DE RUTA · ADMINISTRADOR' : 'HOJA DE RUTA DEL DÍA'}
+                </Text>
               </View>
               <Text style={styles.title}>{currentUser?.name ?? 'Repartidor'}</Text>
               <Text style={styles.vehicleText}>
-                {myVehicle ? `${myVehicle.model} · ${myVehicle.plates}` : 'Unidad asignada'}
+                {myVehicle ? `${myVehicle.model} · ${myVehicle.plates}` : 'Sin unidad asignada'}
               </Text>
             </View>
-            <Pressable
-              onPress={() => {
-                void logout().then(() => router.replace('/login'));
-              }}
-              style={({ pressed }) => [styles.logoutBtn, pressed && { opacity: 0.72 }]}
-              accessibilityRole="button"
-              accessibilityLabel="Cerrar sesión"
-            >
-              <Icon name="logout" size={18} color={Colors.text} />
-            </Pressable>
+            <View style={styles.headerActions}>
+              {isAdminSession ? (
+                <Pressable
+                  onPress={() => router.replace('/admin')}
+                  style={({ pressed }) => [styles.adminBackBtn, pressed && { opacity: 0.78 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Volver al panel Administrador"
+                >
+                  <Icon name="shield" size={15} color={Colors.lilac} />
+                  <Text style={styles.adminBackText}>Admin</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => {
+                  void logout().then(() => router.replace('/login'));
+                }}
+                style={({ pressed }) => [styles.logoutBtn, pressed && { opacity: 0.72 }]}
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar sesión"
+              >
+                <Icon name="logout" size={18} color={Colors.text} />
+              </Pressable>
+            </View>
           </View>
 
           {/* Field Glass Counters */}
@@ -108,11 +130,30 @@ export default function EmployeeRouteSheetScreen() {
           <Text style={styles.sectionTitle}>Servicios asignados ({myRoutes.length})</Text>
 
           {myRoutes.length === 0 ? (
-            <EmptyState
-              icon="route"
-              title="Sin servicios asignados"
-              message="Cuando el administrador asigne una entrega o recolección aparecerá aquí."
-            />
+            <View style={{ gap: Spacing.md }}>
+              <EmptyState
+                icon="route"
+                title={
+                  isAdminSession ? 'Sin entregas asignadas a tu cuenta' : 'Sin servicios asignados'
+                }
+                message={
+                  isAdminSession
+                    ? 'Asigna un pedido confirmado a tu nombre desde el panel de Pedidos para ejecutar la entrega o recolección aquí.'
+                    : 'Cuando el administrador asigne una entrega o recolección aparecerá aquí.'
+                }
+              />
+              {isAdminSession ? (
+                <Button
+                  label="Ir a Pedidos para asignarme una ruta"
+                  icon="orders"
+                  variant="brand"
+                  pill
+                  size="lg"
+                  fullWidth
+                  onPress={() => router.replace('/admin')}
+                />
+              ) : null}
+            </View>
           ) : (
             <View style={styles.routesList}>
               {myRoutes.map((route) => {
@@ -283,16 +324,16 @@ export default function EmployeeRouteSheetScreen() {
               fullWidth
               onPress={() => router.push('/employee/outbox')}
             />
-            <Button
-              label="Cambiar a vista Administrador (demo)"
-              icon="shield"
-              variant="ghost"
-              pill
-              fullWidth
-              onPress={() => {
-                void loginAsRole('admin').then(() => router.replace('/admin'));
-              }}
-            />
+            {isAdminSession ? (
+              <Button
+                label="Volver al panel Administrador"
+                icon="shield"
+                variant="primary"
+                pill
+                fullWidth
+                onPress={() => router.replace('/admin')}
+              />
+            ) : null}
           </Card>
         </ScrollView>
       </SafeAreaView>
@@ -346,6 +387,27 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     fontWeight: '600',
     marginTop: 2,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  adminBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+  },
+  adminBackText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.lilac,
   },
   logoutBtn: {
     width: 44,

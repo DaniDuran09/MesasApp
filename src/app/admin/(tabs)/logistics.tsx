@@ -55,11 +55,28 @@ export default function AdminLogisticsScreen() {
     toggleVehicleStatus,
     createShippingZone,
     createVehicle,
-    loginAsRole,
+    createEmployee,
     logout,
   } = useApp();
 
-  const employees = users.filter((u) => u.role === 'employee');
+  const employees = users.filter((u) => u.active && u.role === 'employee');
+  const assignableDrivers = (() => {
+    const activeUsers = users.filter((u) => u.active);
+    const list =
+      currentUser && !activeUsers.some((u) => u.id === currentUser.id)
+        ? [currentUser, ...activeUsers]
+        : activeUsers;
+    return [...list].sort((a, b) => {
+      if (a.id === currentUser?.id) return -1;
+      if (b.id === currentUser?.id) return 1;
+      if (a.role === 'employee' && b.role !== 'employee') return -1;
+      if (a.role !== 'employee' && b.role === 'employee') return 1;
+      return a.name.localeCompare(b.name);
+    });
+  })();
+  const myAssignedRoutesCount = currentUser
+    ? fulfillments.filter((f) => f.employeeId === currentUser.id).length
+    : 0;
 
   const [vehModalOpen, setVehModalOpen] = useState(false);
   const [vehPlates, setVehPlates] = useState('');
@@ -78,6 +95,40 @@ export default function AdminLogisticsScreen() {
   const [zoneManeuverFee, setZoneManeuverFee] = useState('150');
   const [savingZone, setSavingZone] = useState(false);
   const [zoneError, setZoneError] = useState<string | null>(null);
+
+  const [empModalOpen, setEmpModalOpen] = useState(false);
+  const [empName, setEmpName] = useState('');
+  const [empPhone, setEmpPhone] = useState('');
+  const [empPassword, setEmpPassword] = useState('');
+  const [empRole, setEmpRole] = useState<'employee' | 'admin'>('employee');
+  const [savingEmp, setSavingEmp] = useState(false);
+  const [empError, setEmpError] = useState<string | null>(null);
+
+  const handleSaveEmployee = async () => {
+    if (!empName.trim() || !empPhone.trim() || empPassword.length < 6) {
+      setEmpError('Nombre, teléfono válido y contraseña (mín. 6 caracteres) son obligatorios.');
+      return;
+    }
+    setSavingEmp(true);
+    setEmpError(null);
+    try {
+      await createEmployee({
+        name: empName.trim(),
+        phone: empPhone.trim(),
+        password: empPassword,
+        role: empRole,
+      });
+      setEmpName('');
+      setEmpPhone('');
+      setEmpPassword('');
+      setEmpRole('employee');
+      setEmpModalOpen(false);
+    } catch (err) {
+      setEmpError(err instanceof ApiClientError ? err.message : 'Error al registrar usuario.');
+    } finally {
+      setSavingEmp(false);
+    }
+  };
 
   const handleSaveVehicle = async () => {
     if (!vehPlates.trim() || !vehModel.trim()) {
@@ -158,19 +209,21 @@ export default function AdminLogisticsScreen() {
                 Perfil de Negocio
               </Text>
               <Text style={styles.lightHeaderHandle} numberOfLines={1}>
-                @{currentUser?.tenantSlug ?? 'eventos-la-estrella'}
+                {currentUser?.tenantSlug ? `@${currentUser.tenantSlug}` : currentUser?.phone ?? ''}
               </Text>
             </View>
 
             <Pressable
-              onPress={() => {
-                void loginAsRole('employee').then(() => router.replace('/employee'));
-              }}
+              onPress={() => router.push('/employee')}
               style={({ pressed }) => [styles.darkPillBtn, pressed && { opacity: 0.82 }]}
               accessibilityRole="button"
-              accessibilityLabel="Cambiar a vista Repartidor"
+              accessibilityLabel="Abrir mis entregas en modo chofer"
             >
-              <Text style={styles.darkPillText}>Modo Chofer</Text>
+              <Text style={styles.darkPillText}>
+                {myAssignedRoutesCount > 0
+                  ? `Mis rutas (${myAssignedRoutesCount})`
+                  : 'Modo Chofer'}
+              </Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -195,10 +248,10 @@ export default function AdminLogisticsScreen() {
 
               <View style={{ flex: 1 }}>
                 <Text style={styles.profileName}>
-                  {currentUser?.tenantName ?? 'Eventos La Estrella'}
+                  {currentUser?.tenantName ?? 'Mi Negocio'}
                 </Text>
                 <Text style={styles.profileSub} numberOfLines={1}>
-                  {currentUser?.name ?? 'Admin'} · {currentUser?.email ?? ''}
+                  {currentUser?.name ?? 'Admin'} · {currentUser?.phone ?? ''}
                 </Text>
               </View>
 
@@ -308,39 +361,56 @@ export default function AdminLogisticsScreen() {
             );
           })}
 
-          {/* Employees */}
-          <Text style={[styles.sectionTitle, { marginTop: Spacing.xs }]}>
-            Repartidores activos ({employees.length})
-          </Text>
-          {employees.map((emp) => {
-            const assignedCount = fulfillments.filter((f) => f.employeeId === emp.id).length;
+          {/* Operational Team (Admins + Employees) */}
+          <View style={[styles.sectionHeader, { marginTop: Spacing.xs }]}>
+            <Text style={styles.sectionTitle}>Equipo de reparto ({assignableDrivers.length})</Text>
+            <Button
+              label="Nuevo"
+              icon="plus"
+              variant="brand"
+              pill
+              size="sm"
+              onPress={() => {
+                setEmpError(null);
+                setEmpModalOpen(true);
+              }}
+            />
+          </View>
+          {assignableDrivers.map((member) => {
+            const assignedCount = fulfillments.filter((f) => f.employeeId === member.id).length;
+            const isMe = member.id === currentUser?.id;
+            const isAdminMember = member.role === 'admin' || member.apiRole === 'superadmin';
             return (
-              <Card key={emp.id}>
+              <Card key={member.id}>
                 <View style={styles.rowBetween}>
                   <View style={styles.rowLeft}>
                     <View style={styles.driverAvatarWrap}>
                       <View style={styles.iconFrame}>
-                        <Text style={styles.driverInitials}>{emp.avatarInitials}</Text>
+                        <Text style={styles.driverInitials}>{member.avatarInitials}</Text>
                       </View>
                       <View
                         style={[
                           styles.activeDot,
-                          { backgroundColor: emp.active ? Colors.mintStrong : Colors.textMuted },
+                          { backgroundColor: member.active ? Colors.mintStrong : Colors.textMuted },
                         ]}
                       />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.itemTitle}>{emp.name}</Text>
+                      <Text style={styles.itemTitle}>
+                        {member.name}
+                        {isMe ? ' (Tú)' : ''}
+                      </Text>
                       <Text style={styles.itemSub}>
-                        {emp.phone} · {emp.email}
+                        {isAdminMember ? 'Administrador · Puede repartir' : 'Repartidor'} ·{' '}
+                        {member.phone}
                       </Text>
                     </View>
                   </View>
                   <Badge
                     label={`${assignedCount} ruta${assignedCount === 1 ? '' : 's'}`}
-                    bg={Colors.mintSoft}
-                    text={Colors.mint}
-                    border={Colors.mintBorder}
+                    bg={isMe ? Colors.primarySoft : Colors.mintSoft}
+                    text={isMe ? Colors.lilac : Colors.mint}
+                    border={isMe ? Colors.primaryBorder : Colors.mintBorder}
                   />
                 </View>
               </Card>
@@ -386,25 +456,27 @@ export default function AdminLogisticsScreen() {
             </Card>
           ))}
 
-          {/* Role Switcher Card */}
+          {/* Field Mode Card (Own Admin Session) */}
           <Card elevated style={styles.switchCard}>
             <View style={styles.rowLeft}>
-              <Icon name="swap" size={18} color={Colors.lilac} />
-              <Text style={styles.itemTitle}>Probar vista de Campo (Chofer)</Text>
+              <Icon name="truck" size={18} color={Colors.lilac} />
+              <Text style={styles.itemTitle}>Mis entregas en campo (Modo Chofer)</Text>
             </View>
             <Text style={styles.itemSub}>
-              Cambia a la sesión de repartidor para probar checklists, cámara y cola offline
-              SQLite.
+              Ejecuta tus entregas y recolecciones asignadas con tu propia cuenta de administrador
+              (checklists, cámara, firma y cola offline SQLite).
             </Text>
             <Button
-              label="Cambiar a modo Repartidor"
+              label={
+                myAssignedRoutesCount > 0
+                  ? `Abrir mi hoja de ruta (${myAssignedRoutesCount})`
+                  : 'Abrir mi hoja de ruta'
+              }
               icon="truck"
               variant="primary"
               pill
               fullWidth
-              onPress={() => {
-                void loginAsRole('employee').then(() => router.replace('/employee'));
-              }}
+              onPress={() => router.push('/employee')}
             />
           </Card>
         </View>
@@ -436,24 +508,28 @@ export default function AdminLogisticsScreen() {
           value={vehCapacity}
           onChangeText={setVehCapacity}
         />
-        {employees.length > 0 ? (
+        {assignableDrivers.length > 0 ? (
           <View style={styles.formField}>
             <Text style={styles.formLabel}>Chofer titular (opcional)</Text>
             <View style={{ gap: 6 }}>
-              {employees.map((emp) => {
-                const active = vehDriverId === emp.id;
+              {assignableDrivers.map((driver) => {
+                const active = vehDriverId === driver.id;
+                const isMe = driver.id === currentUser?.id;
                 return (
                   <Pressable
-                    key={emp.id}
-                    onPress={() => setVehDriverId(active ? '' : emp.id)}
+                    key={driver.id}
+                    onPress={() => setVehDriverId(active ? '' : driver.id)}
                     style={[styles.driverChip, active && styles.driverChipActive]}
                   >
                     <Icon
-                      name={active ? 'checkCircle' : 'user'}
+                      name={active ? 'checkCircle' : isMe ? 'shield' : 'user'}
                       size={16}
                       color={active ? Colors.lilac : Colors.textSecondary}
                     />
-                    <Text style={styles.driverChipText}>{emp.name}</Text>
+                    <Text style={styles.driverChipText}>
+                      {driver.name}
+                      {isMe ? ' (Tú · Admin)' : driver.role === 'admin' ? ' (Admin)' : ''}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -470,6 +546,68 @@ export default function AdminLogisticsScreen() {
           size="lg"
           loading={savingVeh}
           onPress={handleSaveVehicle}
+        />
+      </ModalSheet>
+
+      {/* Create Employee / Team Member Modal */}
+      <ModalSheet
+        visible={empModalOpen}
+        title="Agregar integrante"
+        subtitle="Crea una cuenta vinculada a tu negocio con teléfono y contraseña"
+        onClose={() => setEmpModalOpen(false)}
+      >
+        <WarmInput
+          label="Nombre completo"
+          placeholder="Ej. Luis Hernández"
+          value={empName}
+          onChangeText={setEmpName}
+        />
+        <WarmInput
+          label="Teléfono (10 dígitos o +52...)"
+          placeholder="Ej. 3319802211"
+          keyboardType="phone-pad"
+          value={empPhone}
+          onChangeText={setEmpPhone}
+        />
+        <WarmInput
+          label="Contraseña inicial (mín. 6 caracteres)"
+          placeholder="••••••••"
+          secureTextEntry
+          value={empPassword}
+          onChangeText={setEmpPassword}
+        />
+        <View style={styles.formField}>
+          <Text style={styles.formLabel}>Rol</Text>
+          <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+            {(
+              [
+                { key: 'employee', label: 'Repartidor' },
+                { key: 'admin', label: 'Administrador' },
+              ] as const
+            ).map((opt) => {
+              const active = empRole === opt.key;
+              return (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => setEmpRole(opt.key)}
+                  style={[styles.driverChip, { flex: 1, justifyContent: 'center' }, active && styles.driverChipActive]}
+                >
+                  <Text style={styles.driverChipText}>{opt.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+        {empError ? <Text style={styles.errorText}>{empError}</Text> : null}
+        <Button
+          label={savingEmp ? 'Creando cuenta...' : 'Crear cuenta'}
+          icon="check"
+          variant="brand"
+          pill
+          fullWidth
+          size="lg"
+          loading={savingEmp}
+          onPress={handleSaveEmployee}
         />
       </ModalSheet>
 

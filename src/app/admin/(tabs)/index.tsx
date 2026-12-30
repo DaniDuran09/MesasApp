@@ -48,6 +48,7 @@ export default function AdminOrdersScreen() {
   const {
     currentUser,
     orders,
+    fulfillments,
     alerts,
     users,
     vehicles,
@@ -61,6 +62,11 @@ export default function AdminOrdersScreen() {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const employees = useMemo(() => users.filter((u) => u.role === 'employee'), [users]);
+  const myAssignedRoutesCount = useMemo(
+    () =>
+      currentUser ? fulfillments.filter((f) => f.employeeId === currentUser.id).length : 0,
+    [currentUser, fulfillments]
+  );
   const unreadAlerts = useMemo(() => alerts.filter((a) => !a.read).length, [alerts]);
 
   const heroCarouselItems = useMemo(() => {
@@ -132,7 +138,7 @@ export default function AdminOrdersScreen() {
                   SillitasApp
                 </Text>
                 <Text style={styles.brandMeta} numberOfLines={1}>
-                  {currentUser?.tenantName ?? 'Eventos La Estrella'} ·{' '}
+                  {currentUser?.tenantName ?? 'Mi Negocio'} ·{' '}
                   {apiMode === 'live' ? 'LIVE' : 'LOCAL'}
                 </Text>
               </View>
@@ -204,6 +210,37 @@ export default function AdminOrdersScreen() {
               </LinearGradient>
               <Text style={styles.teamLabelPrimary} numberOfLines={1}>
                 Cotizar
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => router.push('/employee')}
+              style={({ pressed }) => [styles.teamItem, pressed && { opacity: 0.84 }]}
+              accessibilityRole="button"
+              accessibilityLabel="Mis entregas y hoja de ruta"
+            >
+              <View style={styles.teamAvatarWrap}>
+                <View
+                  style={[
+                    styles.teamAvatarCircle,
+                    myAssignedRoutesCount > 0 && {
+                      borderColor: Colors.mintBorder,
+                      backgroundColor: Colors.mintSoft,
+                    },
+                  ]}
+                >
+                  <Icon
+                    name="route"
+                    size={20}
+                    color={myAssignedRoutesCount > 0 ? Colors.mint : Colors.text}
+                  />
+                </View>
+                {myAssignedRoutesCount > 0 ? (
+                  <View style={[styles.statusDot, { backgroundColor: Colors.mintStrong }]} />
+                ) : null}
+              </View>
+              <Text style={styles.teamLabel} numberOfLines={1}>
+                {myAssignedRoutesCount > 0 ? `Rutas (${myAssignedRoutesCount})` : 'Mis rutas'}
               </Text>
             </Pressable>
 

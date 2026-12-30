@@ -38,9 +38,11 @@ export default function AdminOrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const {
+    currentUser,
     orders,
     users,
     vehicles,
+    fulfillments,
     refreshOrderById,
     confirmPreReservation,
     cancelOrder,
@@ -53,7 +55,21 @@ export default function AdminOrderDetailScreen() {
   } = useApp();
 
   const order = orders.find((o) => o.id === id);
-  const employees = users.filter((u) => u.role === 'employee');
+  const employees = users.filter((u) => u.active && u.role === 'employee');
+  const assignableDrivers = (() => {
+    const activeUsers = users.filter((u) => u.active);
+    const list =
+      currentUser && !activeUsers.some((u) => u.id === currentUser.id)
+        ? [currentUser, ...activeUsers]
+        : activeUsers;
+    return [...list].sort((a, b) => {
+      if (a.id === currentUser?.id) return -1;
+      if (b.id === currentUser?.id) return 1;
+      if (a.role === 'employee' && b.role !== 'employee') return -1;
+      if (a.role !== 'employee' && b.role === 'employee') return 1;
+      return a.name.localeCompare(b.name);
+    });
+  })();
 
   const evidenceScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [evidenceScrollX, setEvidenceScrollX] = useState(0);
@@ -64,7 +80,7 @@ export default function AdminOrderDetailScreen() {
 
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [selectedEmpId, setSelectedEmpId] = useState(
-    order?.assignedEmployeeId ?? employees[0]?.id ?? ''
+    order?.assignedEmployeeId ?? assignableDrivers[0]?.id ?? ''
   );
   const [selectedVehId, setSelectedVehId] = useState(
     order?.assignedVehicleId ?? vehicles[0]?.id ?? ''
@@ -100,8 +116,13 @@ export default function AdminOrderDetailScreen() {
     );
   }
 
-  const assignedEmployee = employees.find((e) => e.id === order.assignedEmployeeId);
+  const assignedDriver = assignableDrivers.find((u) => u.id === order.assignedEmployeeId);
   const assignedVehicle = vehicles.find((v) => v.id === order.assignedVehicleId);
+  const orderFulfillment = fulfillments.find((f) => f.orderId === order.id);
+  const isAssignedToMe = Boolean(currentUser && order.assignedEmployeeId === currentUser.id);
+  const canExecuteDelivery =
+    Boolean(orderFulfillment) &&
+    ['assigned', 'loading', 'in_route', 'delivered', 'in_pickup'].includes(order.status);
   const totalPieces = order.items.reduce((sum, item) => sum + item.quantity, 0);
 
   const handleRefreshOrder = async () => {
@@ -131,7 +152,7 @@ export default function AdminOrderDetailScreen() {
   };
 
   const openAssignModal = () => {
-    setSelectedEmpId(order.assignedEmployeeId ?? employees[0]?.id ?? '');
+    setSelectedEmpId(order.assignedEmployeeId ?? assignableDrivers[0]?.id ?? '');
     setSelectedVehId(order.assignedVehicleId ?? vehicles[0]?.id ?? '');
     setScheduledAtInput(order.eventStart.slice(0, 16));
     setActionError(null);
@@ -352,9 +373,9 @@ export default function AdminOrderDetailScreen() {
                   border={Colors.skyBorder}
                   large
                 />
-                {assignedEmployee && assignedVehicle ? (
+                {assignedDriver && assignedVehicle ? (
                   <Badge
-                    label={`${assignedEmployee.name} · ${assignedVehicle.plates}`}
+                    label={`${assignedDriver.name}${isAssignedToMe ? ' (Tú)' : ''} · ${assignedVehicle.plates}`}
                     bg={Colors.mintSoft}
                     text={Colors.mint}
                     border={Colors.mintBorder}
@@ -524,22 +545,28 @@ export default function AdminOrderDetailScreen() {
             {canAssign ? (
               <Card style={styles.actionCard}>
                 <Text style={styles.sectionTitle}>Asignación de ruta y vehículo</Text>
-                {assignedEmployee && assignedVehicle ? (
+                {assignedDriver && assignedVehicle ? (
                   <View style={styles.noteBox}>
                     <Text style={styles.noteLabel}>Asignado actualmente</Text>
                     <Text style={styles.noteText}>
-                      Chofer: {assignedEmployee.name} · Unidad: {assignedVehicle.model} (
+                      Responsable: {assignedDriver.name}
+                      {isAssignedToMe ? ' (Tú · Admin)' : ''} · Unidad: {assignedVehicle.model} (
                       {assignedVehicle.plates})
                     </Text>
                   </View>
                 ) : (
                   <Text style={styles.helperText}>
-                    Asigna chofer, vehículo y fecha/hora programada para la entrega.
+                    Asigna un repartidor o a ti mismo, junto con el vehículo y fecha/hora
+                    programada para la entrega.
                   </Text>
                 )}
                 <Button
                   label={
-                    order.status === 'assigned' ? 'Reasignar ruta' : 'Asignar chofer y unidad'
+                    order.status === 'assigned'
+                      ? 'Reasignar ruta'
+                      : employees.length === 0
+                        ? 'Asignarme entrega y unidad'
+                        : 'Asignar responsable y unidad'
                   }
                   icon="truck"
                   variant="brand"
@@ -547,6 +574,58 @@ export default function AdminOrderDetailScreen() {
                   size="lg"
                   fullWidth
                   onPress={openAssignModal}
+                />
+              </Card>
+            ) : null}
+
+            {/* DIRECT FIELD EXECUTION FOR ADMIN */}
+            {canExecuteDelivery && orderFulfillment ? (
+              <Card
+                style={[
+                  styles.actionCard,
+                  isAssignedToMe ? { borderColor: Colors.mintBorder } : undefined,
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>
+                    {isAssignedToMe ? 'Tu entrega en campo' : 'Ejecución en campo (Admin)'}
+                  </Text>
+                  {isAssignedToMe ? (
+                    <Badge
+                      label="Asignado a ti"
+                      bg={Colors.mintSoft}
+                      text={Colors.mint}
+                      border={Colors.mintBorder}
+                    />
+                  ) : null}
+                </View>
+                <Text style={styles.helperText}>
+                  {isAssignedToMe
+                    ? 'Abre la hoja de ruta para completar carga, entrega, fotos de evidencia, firma y recolección.'
+                    : 'También puedes ejecutar o continuar directamente el checklist de entrega y recolección de este pedido.'}
+                </Text>
+                <Button
+                  label={
+                    order.status === 'assigned'
+                      ? 'Iniciar entrega / carga'
+                      : order.status === 'loading'
+                        ? 'Continuar carga en bodega'
+                        : order.status === 'in_route'
+                          ? 'Registrar entrega en sitio'
+                          : order.status === 'delivered'
+                            ? 'Iniciar recolección'
+                            : 'Continuar recolección'
+                  }
+                  icon="checklist"
+                  variant={isAssignedToMe ? 'success' : 'secondary'}
+                  pill
+                  size="lg"
+                  fullWidth
+                  onPress={() =>
+                    router.push(
+                      `/employee/routes/${orderFulfillment.id}?orderId=${order.id}`
+                    )
+                  }
                 />
               </Card>
             ) : null}
@@ -783,25 +862,53 @@ export default function AdminOrderDetailScreen() {
             placeholder="YYYY-MM-DDTHH:mm"
           />
 
-          <Text style={styles.pickerLabel}>Repartidor</Text>
+          <Text style={styles.pickerLabel}>Responsable de entrega</Text>
+          {employees.length === 0 ? (
+            <Text style={styles.helperText}>
+              No hay repartidores registrados. Puedes asignarte esta entrega a ti mismo.
+            </Text>
+          ) : null}
           <View style={{ gap: Spacing.sm }}>
-            {employees.map((emp) => {
-              const active = selectedEmpId === emp.id;
+            {assignableDrivers.map((driver) => {
+              const active = selectedEmpId === driver.id;
+              const isMe = driver.id === currentUser?.id;
+              const isAdminDriver = driver.role === 'admin' || driver.apiRole === 'superadmin';
               return (
                 <Pressable
-                  key={emp.id}
-                  onPress={() => setSelectedEmpId(emp.id)}
+                  key={driver.id}
+                  onPress={() => setSelectedEmpId(driver.id)}
                   style={[styles.pickerItem, active && styles.pickerItemActive]}
                 >
                   <Icon
-                    name={active ? 'checkCircle' : 'user'}
+                    name={active ? 'checkCircle' : isAdminDriver ? 'shield' : 'user'}
                     size={18}
                     color={active ? Colors.lilac : Colors.textSecondary}
                   />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.pickerTitle}>{emp.name}</Text>
-                    <Text style={styles.pickerSub}>{emp.phone}</Text>
+                    <Text style={styles.pickerTitle}>
+                      {driver.name}
+                      {isMe ? ' (Tú)' : ''}
+                    </Text>
+                    <Text style={styles.pickerSub}>
+                      {isMe
+                        ? 'Administrador · Auto-asignación'
+                        : isAdminDriver
+                          ? 'Administrador'
+                          : driver.phone}
+                    </Text>
                   </View>
+                  <Badge
+                    label={isMe ? 'Tú · Admin' : isAdminDriver ? 'Admin' : 'Repartidor'}
+                    bg={isMe ? Colors.primarySoft : isAdminDriver ? Colors.skySoft : Colors.mintSoft}
+                    text={isMe ? Colors.lilac : isAdminDriver ? Colors.sky : Colors.mint}
+                    border={
+                      isMe
+                        ? Colors.primaryBorder
+                        : isAdminDriver
+                          ? Colors.skyBorder
+                          : Colors.mintBorder
+                    }
+                  />
                 </Pressable>
               );
             })}
