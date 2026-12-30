@@ -106,6 +106,7 @@ export default function AdminInventoryScreen() {
   const [formPrice, setFormPrice] = useState('45');
   const [formExtraPrice, setFormExtraPrice] = useState('25');
   const [formBufferHours, setFormBufferHours] = useState('4');
+  const [showBufferHelp, setShowBufferHelp] = useState(false);
   const [formActive, setFormActive] = useState(true);
   const [savingProduct, setSavingProduct] = useState(false);
   const [productError, setProductError] = useState<string | null>(null);
@@ -146,6 +147,7 @@ export default function AdminInventoryScreen() {
     setFormPrice('45');
     setFormExtraPrice('25');
     setFormBufferHours('4');
+    setShowBufferHelp(false);
     setFormActive(true);
     setProductError(null);
     setProductModalOpen(true);
@@ -165,6 +167,7 @@ export default function AdminInventoryScreen() {
         : ''
     );
     setFormBufferHours(String(product.bufferHours));
+    setShowBufferHelp(false);
     setFormActive(product.active);
     setProductError(null);
     setProductModalOpen(true);
@@ -182,7 +185,8 @@ export default function AdminInventoryScreen() {
     const extraRate = formExtraPrice.trim()
       ? Math.max(0, Number.parseFloat(formExtraPrice) || 0)
       : undefined;
-    const bufferHours = Math.max(0, Number.parseInt(formBufferHours, 10) || 4);
+    const parsedBuffer = Number.parseInt(formBufferHours, 10);
+    const bufferHours = Number.isNaN(parsedBuffer) ? 4 : Math.max(0, parsedBuffer);
 
     try {
       if (editingProduct) {
@@ -394,7 +398,7 @@ export default function AdminInventoryScreen() {
                             ) : null}
                           </View>
                           <Text style={styles.productMeta}>
-                            {p.category} · {p.sku ? `SKU ${p.sku}` : p.model} · Buffer{' '}
+                            {p.category} · {p.sku ? `SKU ${p.sku}` : p.model} · Margen{' '}
                             {p.bufferHours}h
                           </Text>
                         </View>
@@ -771,7 +775,7 @@ export default function AdminInventoryScreen() {
             />
           </View>
 
-          <View style={{ flexDirection: 'row', gap: Spacing.md }}>
+          <View style={{ flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-end' }}>
             <WarmInput
               containerStyle={{ flex: 1 }}
               label="Día extra (MXN)"
@@ -780,14 +784,51 @@ export default function AdminInventoryScreen() {
               onChangeText={setFormExtraPrice}
               placeholder="Opcional"
             />
-            <WarmInput
-              containerStyle={{ flex: 1 }}
-              label="Buffer (horas)"
-              keyboardType="number-pad"
-              value={formBufferHours}
-              onChangeText={setFormBufferHours}
-            />
+            <View style={{ flex: 1, gap: 6 }}>
+              <View style={styles.fieldLabelRow}>
+                <Text style={styles.fieldLabelInline} numberOfLines={1}>
+                  Margen entre rentas (h)
+                </Text>
+                <Pressable
+                  onPress={() => setShowBufferHelp((v) => !v)}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.infoBadgeBtn,
+                    showBufferHelp && styles.infoBadgeBtnActive,
+                    pressed && { opacity: 0.75 },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Explicación de margen entre rentas"
+                >
+                  <Text
+                    style={[
+                      styles.infoBadgeText,
+                      showBufferHelp && styles.infoBadgeTextActive,
+                    ]}
+                  >
+                    !
+                  </Text>
+                </Pressable>
+              </View>
+              <WarmInput
+                keyboardType="number-pad"
+                value={formBufferHours}
+                onChangeText={setFormBufferHours}
+                placeholder="4"
+              />
+            </View>
           </View>
+
+          {showBufferHelp ? (
+            <View style={styles.infoHelpBox}>
+              <Icon name="info" size={16} color={Colors.sky} />
+              <Text style={styles.infoHelpText}>
+                Horas extra que se bloquean antes y después de cada evento para traslado,
+                recolección o limpieza sin empalmar rentas (ej. 4 h para sillas/mesas, 12 h para
+                mantelería o 0 si no necesitas margen).
+              </Text>
+            </View>
+          ) : null}
 
           <View style={styles.toggleRow}>
             <Text style={styles.toggleLabel}>Artículo activo para cotizaciones</Text>
@@ -1095,5 +1136,55 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: Colors.dangerDark,
+  },
+  fieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  fieldLabelInline: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  infoBadgeBtn: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.skySoft,
+    borderWidth: 1,
+    borderColor: Colors.skyBorder,
+  },
+  infoBadgeBtnActive: {
+    backgroundColor: Colors.sky,
+    borderColor: Colors.sky,
+  },
+  infoBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.sky,
+  },
+  infoBadgeTextActive: {
+    color: '#0A0A0A',
+  },
+  infoHelpBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.skySoft,
+    borderWidth: 1,
+    borderColor: Colors.skyBorder,
+  },
+  infoHelpText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: Colors.text,
   },
 });
