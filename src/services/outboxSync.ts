@@ -89,6 +89,7 @@ export async function processOutboxQueue(
           evidenceType: payload.evidenceType,
           capturedAt: payload.capturedAt,
           metadata: payload.metadata,
+          clientMutationId: item.clientMutationId,
         });
       }
 

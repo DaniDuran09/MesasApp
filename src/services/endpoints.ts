@@ -1,8 +1,11 @@
 import { apiClient } from './apiClient';
 import {
   ApiCustomer,
+  ApiFulfillment,
+  ApiInventoryLog,
   ApiOrder,
   ApiOrderEvidence,
+  ApiOrderItem,
   ApiProduct,
   ApiShippingZone,
   ApiUser,
@@ -13,23 +16,272 @@ import {
   CreateEvidenceRequest,
   CreateProductRequest,
   CreateShippingZoneRequest,
+  CreateUserRequest,
   CreateVehicleRequest,
   DownloadUrlResponse,
+  EvidenceType,
   HealthResponse,
   InventoryAdjustRequest,
   InventoryAdjustResponse,
   LoginRequest,
   OrderStatus,
   PreReserveRequest,
+  QuoteItemBreakdown,
   QuoteRequest,
   QuoteResponse,
   RefreshResponse,
+  RegisterBusinessRequest,
+  StockShortageDetail,
   SupportedImageMimeType,
   UpdateOrderStatusRequest,
   UpdateProductRequest,
   UploadUrlResponse,
   UserRole,
 } from '../types/api';
+
+type AnyRecord = Record<string, unknown>;
+
+function unwrapKey<T>(data: unknown, key: string): T {
+  if (data && typeof data === 'object' && key in (data as AnyRecord)) {
+    return (data as AnyRecord)[key] as T;
+  }
+  return data as T;
+}
+
+function normalizeUser(raw: unknown): ApiUser {
+  const u = (raw ?? {}) as AnyRecord;
+  return {
+    id: String(u.id ?? ''),
+    tenantId: String(u.tenantId ?? ''),
+    name: String(u.name ?? ''),
+    email: String(u.email ?? ''),
+    role: (u.role as UserRole) ?? 'employee',
+    phone: (u.phone as string | null | undefined) ?? null,
+    isActive: typeof u.isActive === 'boolean' ? u.isActive : typeof u.active === 'boolean' ? u.active : true,
+    fcmToken: (u.fcmToken as string | null | undefined) ?? null,
+    tenant: (u.tenant as ApiUser['tenant']) ?? null,
+  };
+}
+
+function normalizeProduct(raw: unknown): ApiProduct {
+  const p = (raw ?? {}) as AnyRecord;
+  return {
+    id: String(p.id ?? ''),
+    tenantId: String(p.tenantId ?? ''),
+    name: String(p.name ?? ''),
+    sku: (p.sku as string | null | undefined) ?? null,
+    category: String(p.category ?? 'General'),
+    description: (p.description as string | null | undefined) ?? null,
+    totalStock: Number(p.totalStock ?? p.totalQty ?? 0),
+    damagedQty: Number(p.damagedQty ?? 0),
+    missingQty: Number(p.missingQty ?? 0),
+    dailyPrice: String(p.dailyPrice ?? '0.00'),
+    extraDayRate:
+      p.extraDayRate !== undefined && p.extraDayRate !== null ? String(p.extraDayRate) : null,
+    bufferHours: Number(p.bufferHours ?? 4),
+    active: typeof p.active === 'boolean' ? p.active : true,
+    createdAt: p.createdAt ? String(p.createdAt) : undefined,
+    updatedAt: p.updatedAt ? String(p.updatedAt) : undefined,
+  };
+}
+
+function normalizeCustomer(raw: unknown): ApiCustomer {
+  const c = (raw ?? {}) as AnyRecord;
+  const waId = (c.waId as string | null | undefined) ?? null;
+  const secondaryPhone = (c.secondaryPhone as string | null | undefined) ?? null;
+  return {
+    id: String(c.id ?? ''),
+    tenantId: String(c.tenantId ?? ''),
+    waId,
+    name: String(c.name ?? waId ?? 'Cliente'),
+    phone: (c.phone as string | null | undefined) ?? secondaryPhone ?? waId,
+    email: (c.email as string | null | undefined) ?? null,
+    isAnonymized: Boolean(c.isAnonymized),
+    createdAt: c.createdAt ? String(c.createdAt) : undefined,
+  };
+}
+
+function normalizeEvidence(raw: unknown, fallbackOrderId: string): ApiOrderEvidence {
+  const ev = (raw ?? {}) as AnyRecord;
+  const damageNotes = (ev.damageNotes as string | null | undefined) ?? null;
+  const existingMeta = (ev.metadata as Record<string, unknown> | null | undefined) ?? null;
+  return {
+    id: String(ev.id ?? ''),
+    orderId: String(ev.orderId ?? fallbackOrderId),
+    fulfillmentId: (ev.fulfillmentId as string | null | undefined) ?? null,
+    fileKey: String(ev.fileKey ?? ''),
+    evidenceType: (ev.evidenceType ?? ev.type ?? 'delivery') as EvidenceType,
+    uploadedBy: (ev.uploadedBy as string | null | undefined) ?? null,
+    metadata: existingMeta ?? (damageNotes ? { notes: damageNotes } : null),
+    capturedAt: String(ev.capturedAt ?? ev.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function normalizeFulfillment(raw: unknown): ApiFulfillment {
+  const f = (raw ?? {}) as AnyRecord;
+  return {
+    id: String(f.id ?? ''),
+    orderId: String(f.orderId ?? ''),
+    employeeId: (f.employeeId as string | null | undefined) ?? null,
+    vehicleId: (f.vehicleId as string | null | undefined) ?? null,
+    type: (f.type as ApiFulfillment['type']) ?? 'delivery',
+    scheduledAt: String(f.scheduledAt ?? new Date().toISOString()),
+    startedAt: (f.startedAt as string | null | undefined) ?? null,
+    completedAt: (f.completedAt as string | null | undefined) ?? null,
+    checklistStatus: (f.checklistStatus as ApiFulfillment['checklistStatus']) ?? 'pending',
+    checklistData: (f.checklistData as Record<string, unknown> | null | undefined) ?? null,
+    employee: f.employee
+      ? {
+          id: String((f.employee as AnyRecord).id ?? ''),
+          name: String((f.employee as AnyRecord).name ?? ''),
+          email: String((f.employee as AnyRecord).email ?? ''),
+          phone: ((f.employee as AnyRecord).phone as string | null | undefined) ?? null,
+        }
+      : null,
+    vehicle: f.vehicle
+      ? {
+          id: String((f.vehicle as AnyRecord).id ?? ''),
+          plates: String((f.vehicle as AnyRecord).plates ?? ''),
+          model: String((f.vehicle as AnyRecord).model ?? ''),
+        }
+      : null,
+  };
+}
+
+function normalizeOrder(raw: unknown): ApiOrder {
+  const o = (raw ?? {}) as AnyRecord;
+  const id = String(o.id ?? '');
+  const rawFolio = o.folio;
+  const folio =
+    typeof rawFolio === 'number'
+      ? `SA-${rawFolio}`
+      : String(rawFolio ?? id.slice(0, 8));
+
+  const rawItems = Array.isArray(o.items) ? o.items : [];
+  const items: ApiOrderItem[] = rawItems.map((it) => {
+    const item = (it ?? {}) as AnyRecord;
+    return {
+      id: String(item.id ?? ''),
+      orderId: String(item.orderId ?? id),
+      productId: String(item.productId ?? ''),
+      quantity: Number(item.quantity ?? 0),
+      unitPrice: String(item.unitPrice ?? '0.00'),
+      product: item.product ? normalizeProduct(item.product) : null,
+    };
+  });
+
+  const rawFulfillments = Array.isArray(o.fulfillments) ? o.fulfillments : [];
+  const fulfillments = rawFulfillments.map(normalizeFulfillment);
+
+  const nestedEvidences: ApiOrderEvidence[] = rawFulfillments.flatMap((rf) => {
+    const evs = (rf as AnyRecord)?.evidences;
+    return Array.isArray(evs) ? evs.map((ev) => normalizeEvidence(ev, id)) : [];
+  });
+  const topEvidences: ApiOrderEvidence[] = Array.isArray(o.evidences)
+    ? o.evidences.map((ev) => normalizeEvidence(ev, id))
+    : [];
+
+  return {
+    id,
+    tenantId: String(o.tenantId ?? ''),
+    customerId: String(o.customerId ?? ''),
+    folio,
+    status: (o.status as OrderStatus) ?? 'draft',
+    eventStart: String(o.eventStart ?? new Date().toISOString()),
+    eventEnd: String(o.eventEnd ?? new Date().toISOString()),
+    eventAddress: String(o.eventAddress ?? ''),
+    lat: typeof o.lat === 'number' ? o.lat : null,
+    lng: typeof o.lng === 'number' ? o.lng : null,
+    deliveryNotes: (o.deliveryNotes as string | null | undefined) ?? null,
+    subtotalAmount: String(o.subtotalAmount ?? '0.00'),
+    shippingFee: String(o.shippingFee ?? '0.00'),
+    maneuverFee: String(o.maneuverFee ?? '0.00'),
+    totalAmount: String(o.totalAmount ?? '0.00'),
+    balanceDue: String(o.balanceDue ?? '0.00'),
+    expiresAt: (o.expiresAt as string | null | undefined) ?? null,
+    customer: o.customer ? normalizeCustomer(o.customer) : null,
+    items,
+    fulfillments,
+    evidences: topEvidences.length > 0 ? topEvidences : nestedEvidences,
+    createdAt: o.createdAt ? String(o.createdAt) : undefined,
+    updatedAt: o.updatedAt ? String(o.updatedAt) : undefined,
+  };
+}
+
+function normalizeQuote(raw: unknown): QuoteResponse {
+  const q = (raw ?? {}) as AnyRecord;
+  const rawItems = Array.isArray(q.items) ? q.items : [];
+  const items: QuoteItemBreakdown[] = rawItems.map((it) => {
+    const item = (it ?? {}) as AnyRecord;
+    return {
+      productId: String(item.productId ?? ''),
+      productName: String(item.productName ?? ''),
+      requestedQty: Number(item.requestedQty ?? item.quantity ?? 0),
+      availableQty: Number(item.availableQty ?? 0),
+      unitPrice: Number(item.unitPrice ?? 0),
+      lineTotal: Number(item.lineTotal ?? 0),
+    };
+  });
+
+  const existingShortages = Array.isArray(q.shortages)
+    ? (q.shortages as StockShortageDetail[])
+    : undefined;
+  const computedShortages: StockShortageDetail[] =
+    existingShortages ??
+    rawItems
+      .filter((it) => (it as AnyRecord)?.isAvailable === false)
+      .map((it) => {
+        const item = it as AnyRecord;
+        return {
+          productId: String(item.productId ?? ''),
+          productName: String(item.productName ?? ''),
+          requested: Number(item.requestedQty ?? item.quantity ?? 0),
+          available: Number(item.availableQty ?? 0),
+        };
+      });
+
+  return {
+    quoteId: String(q.quoteId ?? ''),
+    allAvailable: Boolean(q.allAvailable),
+    daysBilled: Number(q.daysBilled ?? 1),
+    blockedFrom: String(q.blockedFrom ?? ''),
+    blockedUntil: String(q.blockedUntil ?? ''),
+    zoneName: (q.zoneName as string | null | undefined) ?? null,
+    subtotalAmount: Number(q.subtotalAmount ?? 0),
+    shippingFee: Number(q.shippingFee ?? 0),
+    maneuverFee: Number(q.maneuverFee ?? 0),
+    totalAmount: Number(q.totalAmount ?? 0),
+    items,
+    shortages: computedShortages.length > 0 ? computedShortages : undefined,
+  };
+}
+
+function normalizeInventoryLog(raw: unknown): ApiInventoryLog {
+  const l = (raw ?? {}) as AnyRecord;
+  return {
+    id: String(l.id ?? ''),
+    tenantId: String(l.tenantId ?? ''),
+    productId: String(l.productId ?? ''),
+    type: (l.type as ApiInventoryLog['type']) ?? 'restocked',
+    quantity: Number(l.quantity ?? 0),
+    notes: (l.notes as string | null | undefined) ?? null,
+    evidenceFileKey: (l.evidenceFileKey as string | null | undefined) ?? null,
+    createdBy: (l.createdBy ?? l.responsibleUserId ?? null) as string | null,
+    createdAt: String(l.createdAt ?? new Date().toISOString()),
+  };
+}
+
+async function hydrateOrderIfNeeded(rawOrder: unknown): Promise<ApiOrder> {
+  const unwrapped = unwrapKey<AnyRecord>(rawOrder, 'order');
+  if (unwrapped && typeof unwrapped === 'object' && Array.isArray(unwrapped.items)) {
+    return normalizeOrder(unwrapped);
+  }
+  const orderId = String(unwrapped?.id ?? '');
+  if (orderId) {
+    return ordersApi.getById(orderId);
+  }
+  return normalizeOrder(unwrapped);
+}
 
 export const healthApi = {
   check(): Promise<HealthResponse> {
@@ -42,13 +294,32 @@ export const healthApi = {
 };
 
 export const authApi = {
-  login(body: LoginRequest): Promise<AuthResponse> {
-    return apiClient.request<AuthResponse>('/api/v1/auth/login', {
+  async register(body: RegisterBusinessRequest): Promise<AuthResponse> {
+    const res = await apiClient.request<AuthResponse>('/api/v1/auth/register', {
       method: 'POST',
       body,
       auth: false,
       skipRefresh: true,
     });
+    return {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      user: normalizeUser(res.user),
+    };
+  },
+
+  async login(body: LoginRequest): Promise<AuthResponse> {
+    const res = await apiClient.request<AuthResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body,
+      auth: false,
+      skipRefresh: true,
+    });
+    return {
+      accessToken: res.accessToken,
+      refreshToken: res.refreshToken,
+      user: normalizeUser(res.user),
+    };
   },
 
   refresh(refreshToken: string): Promise<RefreshResponse> {
@@ -60,10 +331,11 @@ export const authApi = {
     });
   },
 
-  me(): Promise<ApiUser> {
-    return apiClient.request<ApiUser>('/api/v1/auth/me', {
+  async me(): Promise<ApiUser> {
+    const res = await apiClient.request<unknown>('/api/v1/auth/me', {
       method: 'GET',
     });
+    return normalizeUser(unwrapKey(res, 'user'));
   },
 
   updateFcmToken(fcmToken: string): Promise<{ ok: boolean }> {
@@ -75,14 +347,24 @@ export const authApi = {
 };
 
 export const usersApi = {
-  list(role?: UserRole): Promise<ApiUser[]> {
+  async list(role?: UserRole): Promise<ApiUser[]> {
     const query = role ? `?role=${encodeURIComponent(role)}` : '';
-    return apiClient.request<ApiUser[]>(`/api/v1/users${query}`, { method: 'GET' });
+    const res = await apiClient.request<unknown>(`/api/v1/users${query}`, { method: 'GET' });
+    const list = unwrapKey<unknown[]>(res, 'users');
+    return Array.isArray(list) ? list.map(normalizeUser) : [];
+  },
+
+  async create(body: CreateUserRequest): Promise<ApiUser> {
+    const res = await apiClient.request<unknown>('/api/v1/users', {
+      method: 'POST',
+      body,
+    });
+    return normalizeUser(unwrapKey(res, 'user'));
   },
 };
 
 export const catalogApi = {
-  listProducts(params?: {
+  async listProducts(params?: {
     category?: string;
     search?: string;
     includeInactive?: boolean;
@@ -92,136 +374,218 @@ export const catalogApi = {
     if (params?.search) sp.set('search', params.search);
     if (params?.includeInactive) sp.set('includeInactive', 'true');
     const qs = sp.toString();
-    return apiClient.request<ApiProduct[]>(
+    const res = await apiClient.request<unknown>(
       `/api/v1/catalog/products${qs ? `?${qs}` : ''}`,
       { method: 'GET' }
     );
+    const list = unwrapKey<unknown[]>(res, 'products');
+    return Array.isArray(list) ? list.map(normalizeProduct) : [];
   },
 
-  createProduct(body: CreateProductRequest): Promise<ApiProduct> {
-    return apiClient.request<ApiProduct>('/api/v1/catalog/products', {
+  async createProduct(body: CreateProductRequest): Promise<ApiProduct> {
+    const payload: Record<string, unknown> = {
+      ...body,
+      totalQty: body.totalStock,
+      extraDayRate:
+        body.extraDayRate !== undefined
+          ? Math.min(2, Math.max(0, body.extraDayRate))
+          : undefined,
+    };
+    const res = await apiClient.request<unknown>('/api/v1/catalog/products', {
       method: 'POST',
-      body,
+      body: payload,
     });
+    return normalizeProduct(unwrapKey(res, 'product'));
   },
 
-  updateProduct(id: string, body: UpdateProductRequest): Promise<ApiProduct> {
-    return apiClient.request<ApiProduct>(`/api/v1/catalog/products/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body,
-    });
+  async updateProduct(id: string, body: UpdateProductRequest): Promise<ApiProduct> {
+    const payload: Record<string, unknown> = {
+      ...body,
+      ...(body.totalStock !== undefined ? { totalQty: body.totalStock } : {}),
+    };
+    if (payload.sku === null) delete payload.sku;
+    if (payload.description === null) delete payload.description;
+    if (payload.extraDayRate === null) {
+      delete payload.extraDayRate;
+    } else if (typeof payload.extraDayRate === 'number') {
+      payload.extraDayRate = Math.min(2, Math.max(0, payload.extraDayRate));
+    }
+    const res = await apiClient.request<unknown>(
+      `/api/v1/catalog/products/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: payload,
+      }
+    );
+    return normalizeProduct(unwrapKey(res, 'product'));
   },
 
-  listShippingZones(): Promise<ApiShippingZone[]> {
-    return apiClient.request<ApiShippingZone[]>('/api/v1/catalog/shipping-zones', {
+  async listShippingZones(): Promise<ApiShippingZone[]> {
+    const res = await apiClient.request<unknown>('/api/v1/catalog/shipping-zones', {
       method: 'GET',
     });
+    const list = unwrapKey<ApiShippingZone[]>(res, 'zones');
+    return Array.isArray(list) ? list : [];
   },
 
-  createShippingZone(body: CreateShippingZoneRequest): Promise<ApiShippingZone> {
-    return apiClient.request<ApiShippingZone>('/api/v1/catalog/shipping-zones', {
+  async createShippingZone(body: CreateShippingZoneRequest): Promise<ApiShippingZone> {
+    const res = await apiClient.request<unknown>('/api/v1/catalog/shipping-zones', {
       method: 'POST',
       body,
     });
+    return unwrapKey<ApiShippingZone>(res, 'zone');
   },
 
-  listVehicles(): Promise<ApiVehicle[]> {
-    return apiClient.request<ApiVehicle[]>('/api/v1/catalog/vehicles', {
+  async listVehicles(): Promise<ApiVehicle[]> {
+    const res = await apiClient.request<unknown>('/api/v1/catalog/vehicles', {
       method: 'GET',
     });
+    const list = unwrapKey<ApiVehicle[]>(res, 'vehicles');
+    return Array.isArray(list) ? list : [];
   },
 
-  createVehicle(body: CreateVehicleRequest): Promise<ApiVehicle> {
-    return apiClient.request<ApiVehicle>('/api/v1/catalog/vehicles', {
+  async createVehicle(body: CreateVehicleRequest): Promise<ApiVehicle> {
+    const res = await apiClient.request<unknown>('/api/v1/catalog/vehicles', {
       method: 'POST',
       body,
     });
+    return unwrapKey<ApiVehicle>(res, 'vehicle');
   },
 };
 
 export const inventoryApi = {
-  adjust(body: InventoryAdjustRequest): Promise<InventoryAdjustResponse> {
-    return apiClient.request<InventoryAdjustResponse>('/api/v1/inventory/adjust', {
+  async adjust(body: InventoryAdjustRequest): Promise<InventoryAdjustResponse> {
+    const res = await apiClient.request<AnyRecord>('/api/v1/inventory/adjust', {
       method: 'POST',
       body,
     });
+    return {
+      product: normalizeProduct(res.product),
+      log: normalizeInventoryLog(res.log),
+    };
   },
 };
 
 export const ordersApi = {
-  list(status?: OrderStatus): Promise<ApiOrder[]> {
-    const query = status ? `?status=${encodeURIComponent(status)}` : '';
-    return apiClient.request<ApiOrder[]>(`/api/v1/orders${query}`, { method: 'GET' });
-  },
-
-  getById(id: string): Promise<ApiOrder> {
-    return apiClient.request<ApiOrder>(`/api/v1/orders/${encodeURIComponent(id)}`, {
+  async list(
+    statusOrOptions?: OrderStatus | { status?: OrderStatus; assignedToMe?: boolean }
+  ): Promise<ApiOrder[]> {
+    const sp = new URLSearchParams();
+    if (typeof statusOrOptions === 'string') {
+      sp.set('status', statusOrOptions);
+    } else if (statusOrOptions) {
+      if (statusOrOptions.status) sp.set('status', statusOrOptions.status);
+      if (statusOrOptions.assignedToMe) sp.set('assignedToMe', 'true');
+    }
+    const qs = sp.toString();
+    const res = await apiClient.request<unknown>(`/api/v1/orders${qs ? `?${qs}` : ''}`, {
       method: 'GET',
     });
+    const list = unwrapKey<unknown[]>(res, 'orders');
+    return Array.isArray(list) ? list.map(normalizeOrder) : [];
   },
 
-  quote(body: QuoteRequest): Promise<QuoteResponse> {
-    return apiClient.request<QuoteResponse>('/api/v1/orders/quote', {
+  async getById(id: string): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>(`/api/v1/orders/${encodeURIComponent(id)}`, {
+      method: 'GET',
+    });
+    return normalizeOrder(unwrapKey(res, 'order'));
+  },
+
+  async quote(body: QuoteRequest): Promise<QuoteResponse> {
+    const res = await apiClient.request<unknown>('/api/v1/orders/quote', {
       method: 'POST',
       body,
     });
+    return normalizeQuote(unwrapKey(res, 'quote'));
   },
 
-  preReserve(body: PreReserveRequest): Promise<ApiOrder> {
-    return apiClient.request<ApiOrder>('/api/v1/orders/pre-reserve', {
+  async preReserve(body: PreReserveRequest): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>('/api/v1/orders/pre-reserve', {
       method: 'POST',
       body,
     });
+    return hydrateOrderIfNeeded(res);
   },
 
-  confirm(id: string): Promise<ApiOrder> {
-    return apiClient.request<ApiOrder>(`/api/v1/orders/${encodeURIComponent(id)}/confirm`, {
-      method: 'POST',
-      body: {},
-    });
+  async confirm(id: string): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/orders/${encodeURIComponent(id)}/confirm`,
+      {
+        method: 'POST',
+        body: {},
+      }
+    );
+    return hydrateOrderIfNeeded(res);
   },
 
-  assign(id: string, body: AssignOrderRequest): Promise<ApiOrder> {
-    return apiClient.request<ApiOrder>(`/api/v1/orders/${encodeURIComponent(id)}/assign`, {
-      method: 'POST',
-      body,
-    });
-  },
-
-  updateStatus(id: string, body: UpdateOrderStatusRequest): Promise<ApiOrder> {
-    return apiClient.request<ApiOrder>(`/api/v1/orders/${encodeURIComponent(id)}/status`, {
-      method: 'POST',
-      body,
-    });
-  },
-
-  close(id: string, body: CloseOrderRequest): Promise<ApiOrder> {
-    return apiClient.request<ApiOrder>(`/api/v1/orders/${encodeURIComponent(id)}/close`, {
-      method: 'POST',
-      body,
-    });
-  },
-
-  addEvidence(id: string, body: CreateEvidenceRequest): Promise<ApiOrderEvidence> {
-    return apiClient.request<ApiOrderEvidence>(
-      `/api/v1/orders/${encodeURIComponent(id)}/evidences`,
+  async assign(id: string, body: AssignOrderRequest): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/orders/${encodeURIComponent(id)}/assign`,
       {
         method: 'POST',
         body,
       }
     );
+    return hydrateOrderIfNeeded(res);
+  },
+
+  async updateStatus(id: string, body: UpdateOrderStatusRequest): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/orders/${encodeURIComponent(id)}/status`,
+      {
+        method: 'POST',
+        body,
+      }
+    );
+    return hydrateOrderIfNeeded(res);
+  },
+
+  async close(id: string, body: CloseOrderRequest): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/orders/${encodeURIComponent(id)}/close`,
+      {
+        method: 'POST',
+        body,
+      }
+    );
+    return hydrateOrderIfNeeded(res);
+  },
+
+  async addEvidence(id: string, body: CreateEvidenceRequest): Promise<ApiOrderEvidence> {
+    const damageNotes =
+      typeof body.metadata?.notes === 'string' ? body.metadata.notes : undefined;
+    const payload = {
+      fulfillmentId: body.fulfillmentId,
+      type: body.evidenceType,
+      evidenceType: body.evidenceType,
+      fileKey: body.fileKey,
+      damageNotes,
+      clientMutationId: body.clientMutationId,
+      capturedAt: body.capturedAt,
+      metadata: body.metadata,
+    };
+    const res = await apiClient.request<unknown>(
+      `/api/v1/orders/${encodeURIComponent(id)}/evidences`,
+      {
+        method: 'POST',
+        body: payload,
+      }
+    );
+    return normalizeEvidence(unwrapKey(res, 'evidence'), id);
   },
 };
 
 export const customersApi = {
-  anonymize(id: string): Promise<ApiCustomer> {
-    return apiClient.request<ApiCustomer>(
+  async anonymize(id: string): Promise<ApiCustomer> {
+    const res = await apiClient.request<unknown>(
       `/api/v1/customers/${encodeURIComponent(id)}/anonymize`,
       {
         method: 'POST',
         body: {},
       }
     );
+    return normalizeCustomer(unwrapKey(res, 'customer'));
   },
 };
 

@@ -1336,11 +1336,21 @@ class MockBackendEngine {
     }
 
     if (method === 'POST' && path === '/api/v1/auth/login') {
-      const { email, password } = (body ?? {}) as LoginRequest;
-      if (!email || !password) {
-        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Email y contraseña requeridos.');
+      const { phone, password } = (body ?? {}) as LoginRequest;
+      if (!phone || !password) {
+        throw new ApiClientError(400, 'VALIDATION_ERROR', 'Teléfono y contraseña requeridos.');
       }
-      const match = this.findUserByEmail(email);
+      const digits = phone.replace(/\D/g, '');
+      let match: { store: TenantStore; user: MockUserRecord } | null = null;
+      for (const store of this.tenants.values()) {
+        const found = store.users.find(
+          (u) => (u.phone ?? '').replace(/\D/g, '').endsWith(digits.slice(-10))
+        );
+        if (found) {
+          match = { store, user: found };
+          break;
+        }
+      }
       if (!match || match.user.password !== password) {
         throw new ApiClientError(401, 'INVALID_CREDENTIALS', 'Credenciales incorrectas.');
       }
@@ -1581,7 +1591,14 @@ class MockBackendEngine {
     // Orders: List & Detail
     if (method === 'GET' && path === '/api/v1/orders') {
       const statusFilter = query.get('status') as OrderStatus | null;
-      const list = store.orders.filter((o) => (!statusFilter ? true : o.status === statusFilter));
+      const assignedToMe = query.get('assignedToMe') === 'true' || user.role === 'employee';
+      const list = store.orders.filter((o) => {
+        if (statusFilter && o.status !== statusFilter) return false;
+        if (assignedToMe) {
+          return (o.fulfillments ?? []).some((f) => f.employeeId === user.id);
+        }
+        return true;
+      });
       return list as T;
     }
 

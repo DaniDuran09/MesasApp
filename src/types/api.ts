@@ -39,6 +39,8 @@ export interface ApiTenant {
   id: string;
   name: string;
   slug: string;
+  officialPhone?: string | null;
+  subscriptionStatus?: string | null;
 }
 
 export interface ApiUser {
@@ -54,8 +56,25 @@ export interface ApiUser {
 }
 
 export interface LoginRequest {
-  email: string;
+  phone: string;
   password: string;
+}
+
+export interface RegisterBusinessRequest {
+  businessName: string;
+  officialPhone: string;
+  ownerName: string;
+  ownerPhone?: string;
+  password: string;
+  email?: string;
+}
+
+export interface CreateUserRequest {
+  name: string;
+  phone: string;
+  password: string;
+  role?: 'employee' | 'admin';
+  email?: string;
 }
 
 export interface AuthResponse {
@@ -356,6 +375,7 @@ export interface CreateEvidenceRequest {
   evidenceType: EvidenceType;
   capturedAt?: string;
   metadata?: Record<string, unknown>;
+  clientMutationId?: string;
 }
 
 export type SupportedImageMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
