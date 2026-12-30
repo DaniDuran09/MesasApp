@@ -8,7 +8,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { MOCK_ORDERS } from '../../data/mockData';
 import { apiClient, type EffectiveBackendMode } from '../../services/apiClient';
 import {
   authApi,
@@ -51,7 +50,6 @@ import type {
   DamageReportItem,
   EvidenceType,
   InventoryLog,
-  UserRole as UIRole,
 } from '../../types';
 import {
   ApiClientError,
@@ -64,6 +62,7 @@ import {
   type CloseOrderDamageInput,
   type CreateProductRequest,
   type CreateShippingZoneRequest,
+  type CreateUserRequest,
   type CreateVehicleRequest,
   type HealthResponse,
   type InventoryAdjustRequest,
@@ -71,49 +70,14 @@ import {
   type PreReserveRequest,
   type QuoteRequest,
   type QuoteResponse,
+  type RegisterBusinessRequest,
   type SupportedImageMimeType,
   type UpdateProductRequest,
   canTransitionOrderStatus,
 } from '../../types/api';
 
-const INITIAL_DEMO_OVERLAYS: Record<string, OrderDemoOverlay> = (() => {
-  const map: Record<string, OrderDemoOverlay> = {};
-  for (const mock of MOCK_ORDERS) {
-    if (mock.modificationRequest || mock.escalated || mock.escalationNote) {
-      map[mock.folio] = {
-        modificationRequest: mock.modificationRequest,
-        escalated: mock.escalated,
-        escalationNote: mock.escalationNote,
-      };
-    }
-  }
-  return map;
-})();
-
-const DEFAULT_PACKAGES: UIPackage[] = [
-  {
-    id: 'pkg-1',
-    name: 'Paquete Fiesta 50 Personas',
-    description: '5 mesas redondas con mantel blanco + 50 sillas Tiffany.',
-    bundlePrice: 1990,
-    components: [
-      { productId: 'prod-1', productName: 'Silla Tiffany Blanca', qty: 50 },
-      { productId: 'prod-3', productName: 'Mesa Redonda 10 personas', qty: 5 },
-      { productId: 'prod-5', productName: 'Mantel Blanco Imperial', qty: 5 },
-    ],
-  },
-  {
-    id: 'pkg-2',
-    name: 'Paquete Jardín 100 + Toldo',
-    description: '100 sillas plegables, 10 tablones y 1 toldo araña 6x6 m.',
-    bundlePrice: 3650,
-    components: [
-      { productId: 'prod-2', productName: 'Silla Plegable Resina', qty: 100 },
-      { productId: 'prod-4', productName: 'Mesa Tablón Rectangular', qty: 10 },
-      { productId: 'prod-7', productName: 'Toldo Araña 6x6 m', qty: 1 },
-    ],
-  },
-];
+const INITIAL_DEMO_OVERLAYS: Record<string, OrderDemoOverlay> = {};
+const DEFAULT_PACKAGES: UIPackage[] = [];
 
 export interface PhotoEvidenceOptions {
   label: string;
@@ -138,8 +102,9 @@ interface AppContextValue {
   clearAuthNotice: () => void;
   configureBackend: (url: string | null, mode: ApiConnectionMode) => Promise<HealthResponse | null>;
   checkBackendHealth: () => Promise<HealthResponse | null>;
-  loginAsRole: (role: UIRole, seededEmail?: string) => Promise<void>;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
+  loginWithPhone: (phone: string, password: string) => Promise<void>;
+  registerBusiness: (input: RegisterBusinessRequest) => Promise<void>;
+  createEmployee: (input: CreateUserRequest) => Promise<void>;
   logout: () => Promise<void>;
   refreshAllData: () => Promise<void>;
   users: UIUser[];
@@ -466,11 +431,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [checkBackendHealth, syncMetadata]
   );
 
-  const loginWithEmail = useCallback(
-    async (email: string, password: string) => {
+  const loginWithPhone = useCallback(
+    async (phone: string, password: string) => {
       setAuthNotice(null);
       const res = await authApi.login({
-        email: email.trim().toLowerCase(),
+        phone: phone.trim(),
         password,
       });
       await tokenStore.setTokens(res.accessToken, res.refreshToken);
@@ -481,16 +446,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [refreshAllData]
   );
 
-  const loginAsRole = useCallback(
-    async (role: UIRole, seededEmail?: string) => {
-      const email =
-        seededEmail ??
-        (role === 'admin' ? 'admin@laestrella.test' : 'chofer@laestrella.test');
-      const password = role === 'admin' ? 'Admin123!' : 'Chofer123!';
-      await loginWithEmail(email, password);
+  const registerBusiness = useCallback(
+    async (input: RegisterBusinessRequest) => {
+      setAuthNotice(null);
+      const res = await authApi.register(input);
+      await tokenStore.setTokens(res.accessToken, res.refreshToken);
+      await outboxStore.setCachedUser(res.user);
+      setCurrentApiUser(res.user);
+      await refreshAllData(res.user);
     },
-    [loginWithEmail]
+    [refreshAllData]
   );
+
+  const createEmployee = useCallback(async (input: CreateUserRequest) => {
+    const created = await usersApi.create(input);
+    setApiUsers((prev) => [...prev, created]);
+  }, []);
 
   const logout = useCallback(async () => {
     await tokenStore.clearTokens();
@@ -1280,8 +1251,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearAuthNotice,
     configureBackend,
     checkBackendHealth,
-    loginAsRole,
-    loginWithEmail,
+    loginWithPhone,
+    registerBusiness,
+    createEmployee,
     logout,
     refreshAllData,
     users,

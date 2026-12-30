@@ -24,11 +24,13 @@ import { useApp } from '@/features/auth/AppContext';
 import type { ApiConnectionMode } from '@/storage/tokenStore';
 import { ApiClientError } from '@/types/api';
 
+type AuthMode = 'login' | 'register';
+
 export default function LoginScreen() {
   const router = useRouter();
   const {
-    loginWithEmail,
-    loginAsRole,
+    loginWithPhone,
+    registerBusiness,
     apiMode,
     apiBaseUrl,
     modePreference,
@@ -39,9 +41,21 @@ export default function LoginScreen() {
     checkBackendHealth,
   } = useApp();
 
-  const [email, setEmail] = useState('admin@laestrella.test');
-  const [password, setPassword] = useState('Admin123!');
+  const [mode, setMode] = useState<AuthMode>('login');
+
+  // Login state (zero hardcoded defaults)
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // Business registration state
+  const [businessName, setBusinessName] = useState('');
+  const [officialPhone, setOfficialPhone] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [ownerPhone, setOwnerPhone] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -50,36 +64,47 @@ export default function LoginScreen() {
   const [draftMode, setDraftMode] = useState<ApiConnectionMode>(modePreference);
   const [checkingHealth, setCheckingHealth] = useState(false);
 
-  const handleSubmit = async () => {
+  const handleLogin = async () => {
     setErrorMsg(null);
     clearAuthNotice();
     setSubmitting(true);
     try {
-      await loginWithEmail(email, password);
+      await loginWithPhone(phone, password);
       router.replace('/');
     } catch (err) {
       if (err instanceof ApiClientError) {
         setErrorMsg(`${err.message} (${err.code})`);
       } else {
-        setErrorMsg('No se pudo iniciar sesión. Verifica tus credenciales.');
+        setErrorMsg('No se pudo iniciar sesión. Verifica tu teléfono y contraseña.');
       }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleQuickLogin = async (role: 'admin' | 'employee', seededEmail: string) => {
+  const handleRegister = async () => {
+    if (!businessName.trim() || !officialPhone.trim() || !ownerName.trim() || !regPassword) {
+      setErrorMsg('Completa el nombre del negocio, teléfono oficial, tu nombre y contraseña.');
+      return;
+    }
     setErrorMsg(null);
     clearAuthNotice();
     setSubmitting(true);
     try {
-      await loginAsRole(role, seededEmail);
-      router.replace(role === 'admin' ? '/admin' : '/employee');
+      await registerBusiness({
+        businessName: businessName.trim(),
+        officialPhone: officialPhone.trim(),
+        ownerName: ownerName.trim(),
+        ownerPhone: ownerPhone.trim() || undefined,
+        password: regPassword,
+        email: regEmail.trim() || undefined,
+      });
+      router.replace('/admin');
     } catch (err) {
       if (err instanceof ApiClientError) {
         setErrorMsg(`${err.message} (${err.code})`);
       } else {
-        setErrorMsg('Error al iniciar acceso rápido.');
+        setErrorMsg('No se pudo crear la cuenta. Intenta nuevamente.');
       }
     } finally {
       setSubmitting(false);
@@ -142,11 +167,11 @@ export default function LoginScreen() {
                 />
                 <Text style={styles.healthText} numberOfLines={1}>
                   {apiMode === 'live'
-                    ? `API Live · ${apiBaseUrl || 'Configurada'}`
-                    : 'Modo Local Simulado'}
+                    ? `API Live · ${apiBaseUrl || 'Sin URL'}`
+                    : 'Modo Local'}
                 </Text>
                 <Badge
-                  label={healthOk ? '/health OK' : 'Offline/Local'}
+                  label={healthOk ? '/health OK' : 'Sin conexión'}
                   bg={healthOk ? Colors.mintSoft : Colors.coralSoft}
                   text={healthOk ? Colors.mint : Colors.coralWarm}
                   border={healthOk ? Colors.mintBorder : Colors.coralBorder}
@@ -154,7 +179,7 @@ export default function LoginScreen() {
               </GlassSurface>
             </Pressable>
 
-            {/* Brand Header with Lilac-Pink Pastel Gradient */}
+            {/* Brand Header */}
             <View style={styles.brandBlock}>
               <LinearGradient
                 colors={Colors.brandGradient}
@@ -183,7 +208,7 @@ export default function LoginScreen() {
               </GlassSurface>
             ) : null}
 
-            {/* Inline Login Error */}
+            {/* Inline Error */}
             {errorMsg ? (
               <GlassSurface
                 variant="subtle"
@@ -196,150 +221,179 @@ export default function LoginScreen() {
               </GlassSurface>
             ) : null}
 
-            {/* Glassmorphism Credentials Card */}
-            <GlassSurface variant="elevated" borderRadius={Radii.xl} contentStyle={styles.card}>
-              <Text style={styles.cardTitle}>Iniciar sesión</Text>
-
-              <WarmInput
-                label="Correo electrónico"
-                leftIcon="mail"
-                value={email}
-                onChangeText={setEmail}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                placeholder="admin@laestrella.test"
-              />
-
-              <WarmInput
-                label="Contraseña"
-                leftIcon="lock"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry={!showPassword}
-                placeholder="••••••••"
-                rightAdornment={
-                  <Pressable
-                    onPress={() => setShowPassword((v) => !v)}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="Mostrar u ocultar contraseña"
-                  >
-                    <Icon
-                      name={showPassword ? 'eyeOff' : 'eye'}
-                      size={17}
-                      color={Colors.textSecondary}
-                    />
-                  </Pressable>
-                }
-              />
-
-              <Button
-                label={submitting ? 'Ingresando...' : 'Entrar al sistema'}
-                icon="checkCircle"
-                variant="brand"
-                pill
-                size="lg"
-                fullWidth
-                loading={submitting}
-                disabled={submitting || !email.trim() || !password}
-                onPress={handleSubmit}
-              />
-            </GlassSurface>
-
-            {/* Quick Access Accounts */}
-            <View style={styles.demoSection}>
-              <View style={styles.demoHeader}>
-                <View style={styles.demoLine} />
-                <Text style={styles.demoLabel}>ACCESO RÁPIDO DEMO</Text>
-                <View style={styles.demoLine} />
-              </View>
-
-              <View style={styles.demoGrid}>
-                <Pressable
-                  disabled={submitting}
-                  onPress={() => handleQuickLogin('admin', 'admin@laestrella.test')}
-                  style={({ pressed }) => [styles.demoCardWrap, pressed && { opacity: 0.84 }]}
-                >
-                  <GlassSurface
-                    variant="regular"
-                    borderRadius={Radii.lg}
-                    contentStyle={styles.demoCard}
-                  >
-                    <View
-                      style={[
-                        styles.demoIcon,
-                        { backgroundColor: Colors.primarySoft, borderColor: Colors.primaryBorder },
-                      ]}
-                    >
-                      <Icon name="shield" size={19} color={Colors.lilac} />
-                    </View>
-                    <View style={styles.demoText}>
-                      <Text style={styles.demoTitle}>Admin · Eventos La Estrella</Text>
-                      <Text style={styles.demoDesc}>
-                        admin@laestrella.test · Tablero, catálogo y rutas
-                      </Text>
-                    </View>
-                    <Icon name="chevronRight" size={18} color={Colors.textSecondary} />
-                  </GlassSurface>
-                </Pressable>
-
-                <Pressable
-                  disabled={submitting}
-                  onPress={() => handleQuickLogin('employee', 'chofer@laestrella.test')}
-                  style={({ pressed }) => [styles.demoCardWrap, pressed && { opacity: 0.84 }]}
-                >
-                  <GlassSurface
-                    variant="regular"
-                    borderRadius={Radii.lg}
-                    contentStyle={styles.demoCard}
-                  >
-                    <View
-                      style={[
-                        styles.demoIcon,
-                        { backgroundColor: Colors.mintSoft, borderColor: Colors.mintBorder },
-                      ]}
-                    >
-                      <Icon name="truck" size={19} color={Colors.mint} />
-                    </View>
-                    <View style={styles.demoText}>
-                      <Text style={styles.demoTitle}>Chofer · Hoja de Ruta</Text>
-                      <Text style={styles.demoDesc}>
-                        chofer@laestrella.test · Evidencias, recolecciones y Outbox
-                      </Text>
-                    </View>
-                    <Icon name="chevronRight" size={18} color={Colors.textSecondary} />
-                  </GlassSurface>
-                </Pressable>
-
-                <Pressable
-                  disabled={submitting}
-                  onPress={() => handleQuickLogin('admin', 'admin@rentaexpress.test')}
-                  style={({ pressed }) => [styles.demoCardWrap, pressed && { opacity: 0.84 }]}
-                >
-                  <GlassSurface
-                    variant="regular"
-                    borderRadius={Radii.lg}
-                    contentStyle={styles.demoCard}
-                  >
-                    <View
-                      style={[
-                        styles.demoIcon,
-                        { backgroundColor: Colors.skySoft, borderColor: Colors.skyBorder },
-                      ]}
-                    >
-                      <Icon name="orders" size={19} color={Colors.sky} />
-                    </View>
-                    <View style={styles.demoText}>
-                      <Text style={styles.demoTitle}>Admin · RentaExpress (Tenant B)</Text>
-                      <Text style={styles.demoDesc}>
-                        admin@rentaexpress.test · Aislamiento multi-tenant RLS
-                      </Text>
-                    </View>
-                    <Icon name="chevronRight" size={18} color={Colors.textSecondary} />
-                  </GlassSurface>
-                </Pressable>
-              </View>
+            {/* Mode Switcher: Login vs Register Business */}
+            <View style={styles.modeRow}>
+              <Pressable
+                onPress={() => {
+                  setErrorMsg(null);
+                  setMode('login');
+                }}
+                style={[styles.modeChip, mode === 'login' && styles.modeChipActive]}
+              >
+                <Text style={[styles.modeText, mode === 'login' && styles.modeTextActive]}>
+                  Iniciar sesión
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setErrorMsg(null);
+                  setMode('register');
+                }}
+                style={[styles.modeChip, mode === 'register' && styles.modeChipActive]}
+              >
+                <Text style={[styles.modeText, mode === 'register' && styles.modeTextActive]}>
+                  Registrar negocio
+                </Text>
+              </Pressable>
             </View>
+
+            {mode === 'login' ? (
+              <GlassSurface variant="elevated" borderRadius={Radii.xl} contentStyle={styles.card}>
+                <Text style={styles.cardTitle}>Acceso con teléfono</Text>
+
+                <WarmInput
+                  label="Teléfono (10 dígitos o +52...)"
+                  leftIcon="phone"
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                  autoCapitalize="none"
+                  placeholder="Ej. 3312345678"
+                />
+
+                <WarmInput
+                  label="Contraseña"
+                  leftIcon="lock"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  placeholder="••••••••"
+                  rightAdornment={
+                    <Pressable
+                      onPress={() => setShowPassword((v) => !v)}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel="Mostrar u ocultar contraseña"
+                    >
+                      <Icon
+                        name={showPassword ? 'eyeOff' : 'eye'}
+                        size={17}
+                        color={Colors.textSecondary}
+                      />
+                    </Pressable>
+                  }
+                />
+
+                <Button
+                  label={submitting ? 'Ingresando...' : 'Entrar al sistema'}
+                  icon="checkCircle"
+                  variant="brand"
+                  pill
+                  size="lg"
+                  fullWidth
+                  loading={submitting}
+                  disabled={submitting || !phone.trim() || !password}
+                  onPress={handleLogin}
+                />
+
+                <Text style={styles.helperCaption}>
+                  ¿Eres repartidor? Inicia sesión con el número de teléfono y contraseña que te
+                  asignó tu administrador.
+                </Text>
+              </GlassSurface>
+            ) : (
+              <GlassSurface variant="elevated" borderRadius={Radii.xl} contentStyle={styles.card}>
+                <Text style={styles.cardTitle}>Crear cuenta de negocio</Text>
+                <Text style={styles.helperCaption}>
+                  Tu número oficial vincula la empresa y su membresía (una cuenta por número).
+                </Text>
+
+                <WarmInput
+                  label="Nombre del negocio"
+                  leftIcon="store"
+                  value={businessName}
+                  onChangeText={setBusinessName}
+                  placeholder="Ej. Renta de Mobiliario El Sol"
+                />
+
+                <WarmInput
+                  label="Teléfono oficial del negocio (WhatsApp)"
+                  leftIcon="phone"
+                  value={officialPhone}
+                  onChangeText={setOfficialPhone}
+                  keyboardType="phone-pad"
+                  placeholder="Ej. 3312345678"
+                />
+
+                <WarmInput
+                  label="Tu nombre completo (Administrador)"
+                  leftIcon="user"
+                  value={ownerName}
+                  onChangeText={setOwnerName}
+                  placeholder="Ej. Daniel Durán"
+                />
+
+                <WarmInput
+                  label="Tu teléfono personal (opcional si es igual al del negocio)"
+                  leftIcon="phone"
+                  value={ownerPhone}
+                  onChangeText={setOwnerPhone}
+                  keyboardType="phone-pad"
+                  placeholder="Dejar vacío para usar el oficial"
+                />
+
+                <WarmInput
+                  label="Correo electrónico (opcional)"
+                  leftIcon="mail"
+                  value={regEmail}
+                  onChangeText={setRegEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  placeholder="Opcional"
+                />
+
+                <WarmInput
+                  label="Contraseña (mínimo 6 caracteres)"
+                  leftIcon="lock"
+                  value={regPassword}
+                  onChangeText={setRegPassword}
+                  secureTextEntry={!showPassword}
+                  placeholder="••••••••"
+                  rightAdornment={
+                    <Pressable
+                      onPress={() => setShowPassword((v) => !v)}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel="Mostrar u ocultar contraseña"
+                    >
+                      <Icon
+                        name={showPassword ? 'eyeOff' : 'eye'}
+                        size={17}
+                        color={Colors.textSecondary}
+                      />
+                    </Pressable>
+                  }
+                />
+
+                <Button
+                  label={submitting ? 'Creando cuenta...' : 'Registrar negocio y entrar'}
+                  icon="checkCircle"
+                  variant="brand"
+                  pill
+                  size="lg"
+                  fullWidth
+                  loading={submitting}
+                  disabled={
+                    submitting ||
+                    !businessName.trim() ||
+                    !officialPhone.trim() ||
+                    !ownerName.trim() ||
+                    regPassword.length < 6
+                  }
+                  onPress={handleRegister}
+                />
+              </GlassSurface>
+            )}
           </ScrollView>
         </KeyboardAvoidingView>
 
@@ -347,7 +401,7 @@ export default function LoginScreen() {
         <ModalSheet
           visible={configOpen}
           title="Conexión con Backend"
-          subtitle="Configura Back-MesasApp o usa el simulador local completo"
+          subtitle="Configura la URL del servidor Back-MesasApp"
           onClose={() => setConfigOpen(false)}
         >
           <View style={styles.fieldGroup}>
@@ -356,8 +410,8 @@ export default function LoginScreen() {
               {(
                 [
                   { key: 'auto', label: 'Auto' },
-                  { key: 'mock', label: 'Local Sim' },
                   { key: 'live', label: 'Live HTTP' },
+                  { key: 'mock', label: 'Local Sim' },
                 ] as const
               ).map((m) => {
                 const active = draftMode === m.key;
@@ -382,7 +436,7 @@ export default function LoginScreen() {
             value={draftUrl}
             onChangeText={setDraftUrl}
             autoCapitalize="none"
-            placeholder="https://api.tudominio.com"
+            placeholder="http://192.168.0.195:3000"
           />
 
           <Button
@@ -419,7 +473,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing.xxl,
-    gap: Spacing.xl,
+    gap: Spacing.lg,
   },
   healthPillPress: {
     alignSelf: 'center',
@@ -489,57 +543,13 @@ const styles = StyleSheet.create({
     color: Colors.text,
     letterSpacing: -0.3,
   },
-  fieldGroup: {
-    gap: 6,
-  },
-  demoSection: {
-    gap: Spacing.md,
-  },
-  demoHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  demoLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: Colors.border,
-  },
-  demoLabel: {
-    ...Typography.overline,
-  },
-  demoGrid: {
-    gap: Spacing.sm + 2,
-  },
-  demoCardWrap: {
-    borderRadius: Radii.lg,
-  },
-  demoCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: Spacing.md + 2,
-    gap: Spacing.md,
-  },
-  demoIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
-  demoText: {
-    flex: 1,
-  },
-  demoTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.text,
-  },
-  demoDesc: {
+  helperCaption: {
     fontSize: 12,
     color: Colors.textSecondary,
-    marginTop: 2,
+    lineHeight: 17,
+  },
+  fieldGroup: {
+    gap: 6,
   },
   modeLabel: {
     fontSize: 12,

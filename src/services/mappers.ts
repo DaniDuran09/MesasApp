@@ -211,15 +211,15 @@ export function mapApiUser(api: ApiUser): UIUser {
   return {
     id: api.id,
     name: api.name,
-    email: api.email,
+    email: api.email ?? '',
     phone: api.phone ?? 'Sin teléfono',
     avatarInitials: getInitials(api.name),
     active,
     role: api.role === 'employee' ? 'employee' : 'admin',
     apiRole: api.role,
     tenantId: api.tenantId,
-    tenantName: api.tenant?.name ?? 'Eventos La Estrella',
-    tenantSlug: api.tenant?.slug ?? 'eventos-la-estrella',
+    tenantName: api.tenant?.name ?? 'Mi Negocio',
+    tenantSlug: api.tenant?.slug ?? '',
     isActive: active,
   };
 }
