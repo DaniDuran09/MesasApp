@@ -125,7 +125,7 @@ Toda la especificación funcional y técnica para construir la app móvil se enc
 
 ### Incluido
 - **App única con navegación condicional por rol** (`admin` vs. `employee`).
-- **Módulo Administrador (`admin`):** Tablero de pedidos, confirmación/rechazo de pre-reservas, comparativo de solicitudes de modificación, inventario (total, dañado y faltante), precios, zonas de flete, flotilla, asignación de rutas y cierre de pedidos.
+- **Módulo Administrador (`admin`):** Tablero de pedidos, confirmación/rechazo de pre-reservas, comparativo de solicitudes de modificación, inventario (total, dañado y faltante), precios, zonas de flete, flotilla, asignación de rutas a repartidores **o auto-asignación del propio administrador**, ejecución directa de entregas/recolecciones en modo campo sin requerir empleados y cierre de pedidos.
 - **Módulo Empleado (`employee`):** Hoja de ruta diaria, checklists de carga/entrega/recolección, firma, captura de fotos y reporte de daños/faltantes con interfaz de alto contraste y botones grandes.
 - **Outbox offline del chofer:** Cola local en SQLite/MMKV con sincronización secuencial idempotente al recuperar señal.
 - **Evidencias vía Presigned URLs** y **notificaciones push (FCM / APNs)**.

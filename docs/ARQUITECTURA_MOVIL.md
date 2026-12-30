@@ -17,7 +17,7 @@ Este documento describe la arquitectura funcional y de interfaz de la aplicació
 
 | Rol (`role`) | Perfil | Responsabilidades principales en la app móvil |
 | :--- | :--- | :--- |
-| `admin` | Dueño / Administrador | Gestiona inventario base, precios, paquetes, zonas de flete y flotilla; aprueba o rechaza pre-reservas; revisa y aprueba solicitudes de modificación; asigna pedidos a repartidores y vehículos; revisa reportes de daños/faltantes y cierra pedidos; recibe alertas push críticas. |
+| `admin` | Dueño / Administrador | Gestiona inventario base, precios, paquetes, zonas de flete y flotilla; aprueba o rechaza pre-reservas; revisa y aprueba solicitudes de modificación; asigna pedidos a repartidores **o a sí mismo (auto-asignación)** y vehículos; puede ejecutar entregas y recolecciones directamente desde su propia sesión en modo campo (ideal cuando opera sin empleados); revisa reportes de daños/faltantes y cierra pedidos; recibe alertas push críticas. |
 | `employee` | Empleado / Repartidor | Consulta su hoja de ruta diaria; ejecuta checklists de carga en bodega, entrega en domicilio y recolección; captura firmas y evidencia fotográfica; reporta mermas/daños/faltantes; opera con cola offline local (*Outbox*). |
 
 ---
@@ -29,9 +29,9 @@ Este documento describe la arquitectura funcional y de interfaz de la aplicació
         │
         ▼
 ¿Existe sesión JWT válida en SecureStore?
-   ├── No  ──▶ Grupo (auth): Pantalla de Login (correo + contraseña)
+   ├── No  ──▶ Grupo (auth): Login por teléfono + contraseña / Registro de negocio
    └── Sí  ──▶ Evaluar `user.role`
-                 ├── "admin"    ──▶ Grupo (admin): Tabs de Administrador
+                 ├── "admin"    ──▶ Grupo (admin): Tabs de Administrador (+ acceso directo a Modo Chofer)
                  └── "employee" ──▶ Grupo (employee): Flujo Operativo / Hoja de Ruta
 ```
 
@@ -50,11 +50,11 @@ La app móvil debe representar y operar sobre los siguientes estados oficiales d
 | :--- | :--- | :--- | :--- |
 | `pre_reserved` | Pre-reservado | `admin` | Inventario retenido temporalmente con fecha límite (`expires_at`, entre 1 y 4 h). Requiere validación de anticipo externo y confirmación o rechazo manual del admin. |
 | `confirmed` | Confirmado | `admin` | Anticipo validado por el admin. Inventario bloqueado en firme; listo para asignarse a un chofer y vehículo. |
-| `assigned` | Asignado | `admin` / `employee` | Pedido vinculado a un chofer y vehículo; aparece en la hoja de ruta del repartidor. |
-| `loading` | En carga | `employee` | Chofer validando mobiliario en bodega mediante el checklist de carga. |
-| `in_route` | En ruta | `employee` | Vehículo en traslado hacia la dirección del evento. |
-| `delivered` | Entregado | `employee` | Mobiliario entregado al cliente con checklist, firma y evidencia fotográfica (`delivery`). |
-| `in_pickup` | En recolección | `employee` | Chofer en sitio auditando el mobiliario de retorno y reportando daños o faltantes (`pickup` / `damage`). |
+| `assigned` | Asignado | `admin` / `employee` | Pedido vinculado a un responsable (`employee` o `admin` auto-asignado) y vehículo; aparece en la hoja de ruta del usuario asignado. |
+| `loading` | En carga | `employee` / `admin` | Responsable validando mobiliario en bodega mediante el checklist de carga. |
+| `in_route` | En ruta | `employee` / `admin` | Vehículo en traslado hacia la dirección del evento. |
+| `delivered` | Entregado | `employee` / `admin` | Mobiliario entregado al cliente con checklist, firma y evidencia fotográfica (`delivery`). |
+| `in_pickup` | En recolección | `employee` / `admin` | Responsable en sitio auditando el mobiliario de retorno y reportando daños o faltantes (`pickup` / `damage`). |
 | `closed` | Cerrado | `admin` | Admin revisa el reporte final de recolección y confirma el cierre definitivo del pedido. |
 | `expired` | Vencido | `admin` (solo lectura) | Pre-reserva que agotó su tiempo límite sin confirmación. |
 | `cancelled` | Cancelado | `admin` (solo lectura) | Pedido cancelado formalmente por el administrador. |
@@ -77,7 +77,8 @@ La app móvil debe representar y operar sobre los siguientes estados oficiales d
   - Mobiliario original vs. nuevo mobiliario solicitado.
   - Diferencia económica resultante.
   - Botón explícito **"Aceptar cambio"** o rechazar solicitud.
-- **Asignación logística (en `confirmed`):** Seleccionar chofer (`employee_id`), vehículo (`vehicle_id`) y fecha/hora programada de entrega/recolección.
+- **Asignación logística (en `confirmed` o `assigned`):** Seleccionar responsable (`employee_id` — acepta cualquier repartidor activo o al propio administrador para auto-asignación), vehículo (`vehicle_id`) y fecha/hora programada de entrega/recolección.
+- **Ejecución directa en campo (Modo Chofer del Admin):** Cuando el administrador se auto-asigna un pedido (o desea operar entregas sin empleados), puede abrir la hoja de ruta directamente desde el detalle del pedido, desde **Mis rutas** en el tablero principal o desde **Perfil de Negocio → Modo Chofer**, manteniendo su propia sesión sin cerrar sesión ni cambiar de cuenta.
 - **Cierre definitivo (tras `in_pickup`):** Revisión de checklist de retorno, fotografías de evidencia y reporte de piezas dañadas o faltantes, con botón de **Cierre definitivo (`closed`)**.
 
 #### C. Gestión de catálogo, inventario y tarifas
