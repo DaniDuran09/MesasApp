@@ -1,17 +1,21 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Redirect } from 'expo-router';
 
-export default function Index() {
-  return (
-    <View style={styles.container}>
-      <Text>HOLA</Text>
-    </View>
-  );
+import { useApp } from '@/features/auth/AppContext';
+
+export default function EntryRedirect() {
+  const { currentUser, isHydrating } = useApp();
+
+  if (isHydrating) {
+    return null;
+  }
+
+  if (!currentUser) {
+    return <Redirect href="/login" />;
+  }
+
+  if (currentUser.role === 'admin' || currentUser.apiRole === 'superadmin') {
+    return <Redirect href="/admin" />;
+  }
+
+  return <Redirect href="/employee" />;
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});
