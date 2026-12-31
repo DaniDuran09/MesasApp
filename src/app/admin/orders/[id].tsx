@@ -17,15 +17,52 @@ import { AmbientBackground } from '@/components/AmbientBackground';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
 import { CountdownPill } from '@/components/CountdownPill';
+import { DateTimePickerField } from '@/components/DateTimePickerField';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState, ModalSheet } from '@/components/ModalSheet';
 import { Badge, OrderStatusBadge } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
+import { WarmSwitch } from '@/components/WarmSwitch';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
 import type { UIEvidenceItem } from '@/services/mappers';
-import { ApiClientError, type CloseOrderDamageInput } from '@/types/api';
+import {
+  ApiClientError,
+  type CloseOrderDamageInput,
+  type LocationSource,
+  type SendOrderConfirmationResponse,
+} from '@/types/api';
+
+const LOCATION_SOURCE_META: Record<
+  LocationSource,
+  { label: string; bg: string; text: string; border: string }
+> = {
+  whatsapp_location: {
+    label: 'Ubicación WhatsApp',
+    bg: Colors.mintSoft,
+    text: Colors.mint,
+    border: Colors.mintBorder,
+  },
+  maps_link: {
+    label: 'Link Google Maps',
+    bg: Colors.skySoft,
+    text: Colors.sky,
+    border: Colors.skyBorder,
+  },
+  pin_manual: {
+    label: 'Pin manual',
+    bg: Colors.primarySoft,
+    text: Colors.lilac,
+    border: Colors.primaryBorder,
+  },
+  text_only: {
+    label: 'Solo texto',
+    bg: Colors.surfaceSecondary,
+    text: Colors.textSecondary,
+    border: Colors.borderStrong,
+  },
+};
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -49,6 +86,9 @@ export default function AdminOrderDetailScreen() {
     resolveModification,
     assignOrderLogistics,
     closeOrder,
+    updateOrderLocation,
+    sendOrderConfirmation,
+    createVehicle,
     anonymizeCustomer,
     getEvidenceDownloadUrl,
     resolveEscalation,
@@ -85,8 +125,13 @@ export default function AdminOrderDetailScreen() {
   const [selectedVehId, setSelectedVehId] = useState(
     order?.assignedVehicleId ?? vehicles[0]?.id ?? ''
   );
-  const [scheduledAtInput, setScheduledAtInput] = useState(() =>
-    order?.eventStart ? order.eventStart.slice(0, 16) : new Date().toISOString().slice(0, 16)
+  const [quickVehOpen, setQuickVehOpen] = useState(false);
+  const [quickVehModel, setQuickVehModel] = useState('');
+  const [quickVehPlates, setQuickVehPlates] = useState('');
+  const [savingQuickVeh, setSavingQuickVeh] = useState(false);
+  const [quickVehError, setQuickVehError] = useState<string | null>(null);
+  const [scheduledAtDate, setScheduledAtDate] = useState<Date>(() =>
+    order?.eventStart ? new Date(order.eventStart) : new Date()
   );
 
   const [closeModalOpen, setCloseModalOpen] = useState(false);
@@ -94,6 +139,18 @@ export default function AdminOrderDetailScreen() {
   const [closeNotes, setCloseNotes] = useState('');
 
   const [arcoModalOpen, setArcoModalOpen] = useState(false);
+
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [locAddress, setLocAddress] = useState('');
+  const [locMapsUrl, setLocMapsUrl] = useState('');
+  const [locNotes, setLocNotes] = useState('');
+  const [locConfirmed, setLocConfirmed] = useState(false);
+  const [locSaving, setLocSaving] = useState(false);
+  const [locError, setLocError] = useState<string | null>(null);
+
+  const [sendingConfirmation, setSendingConfirmation] = useState(false);
+  const [confirmationFeedback, setConfirmationFeedback] =
+    useState<SendOrderConfirmationResponse | null>(null);
 
   const [previewEvidence, setPreviewEvidence] = useState<UIEvidenceItem | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -122,6 +179,7 @@ export default function AdminOrderDetailScreen() {
   const isAssignedToMe = Boolean(currentUser && order.assignedEmployeeId === currentUser.id);
   const canExecuteDelivery =
     Boolean(orderFulfillment) &&
+    orderFulfillment?.status !== 'completed' &&
     ['assigned', 'loading', 'in_route', 'delivered', 'in_pickup'].includes(order.status);
   const totalPieces = order.items.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -154,9 +212,37 @@ export default function AdminOrderDetailScreen() {
   const openAssignModal = () => {
     setSelectedEmpId(order.assignedEmployeeId ?? assignableDrivers[0]?.id ?? '');
     setSelectedVehId(order.assignedVehicleId ?? vehicles[0]?.id ?? '');
-    setScheduledAtInput(order.eventStart.slice(0, 16));
+    const parsed = new Date(order.eventStart);
+    setScheduledAtDate(Number.isNaN(parsed.getTime()) ? new Date() : parsed);
+    setQuickVehOpen(vehicles.length === 0);
+    setQuickVehError(null);
     setActionError(null);
     setAssignModalOpen(true);
+  };
+
+  const handleQuickCreateVehicle = async () => {
+    if (!quickVehModel.trim() || !quickVehPlates.trim()) {
+      setQuickVehError('Ingresa modelo y placas del vehículo.');
+      return;
+    }
+    setSavingQuickVeh(true);
+    setQuickVehError(null);
+    try {
+      await createVehicle({
+        model: quickVehModel.trim(),
+        plates: quickVehPlates.trim().toUpperCase(),
+        defaultDriverId: selectedEmpId || undefined,
+      });
+      setQuickVehModel('');
+      setQuickVehPlates('');
+      setQuickVehOpen(false);
+    } catch (err) {
+      setQuickVehError(
+        err instanceof ApiClientError ? err.message : 'No se pudo registrar el vehículo.'
+      );
+    } finally {
+      setSavingQuickVeh(false);
+    }
   };
 
   const openCloseModal = () => {
@@ -197,6 +283,72 @@ export default function AdminOrderDetailScreen() {
   };
 
   const canAssign = order.status === 'confirmed' || order.status === 'assigned';
+  const canEditLocation = ['pre_reserved', 'confirmed', 'assigned'].includes(order.status);
+  const locationSourceMeta = LOCATION_SOURCE_META[order.locationSource] ?? LOCATION_SOURCE_META.text_only;
+
+  const openGoogleMaps = () => {
+    const url =
+      order.mapsUrl?.trim() ||
+      `https://www.google.com/maps/search/?api=1&query=${order.lat},${order.lng}`;
+    Linking.openURL(url).catch(() => Alert.alert('Dirección', order.eventAddress));
+  };
+
+  const openLocationModal = () => {
+    setLocAddress(order.eventAddress);
+    setLocMapsUrl(order.mapsUrl ?? '');
+    setLocNotes(order.customer.notes ?? '');
+    setLocConfirmed(order.locationConfirmed);
+    setLocError(null);
+    setLocationModalOpen(true);
+  };
+
+  const handleSaveLocation = async () => {
+    if (!locAddress.trim()) {
+      setLocError('La dirección del evento es obligatoria.');
+      return;
+    }
+    setLocSaving(true);
+    setLocError(null);
+    try {
+      const cleanMapsUrl = locMapsUrl.trim() || null;
+      const nextSource: LocationSource = cleanMapsUrl
+        ? 'maps_link'
+        : order.locationSource === 'whatsapp_location' || order.locationSource === 'pin_manual'
+          ? order.locationSource
+          : 'text_only';
+      await updateOrderLocation(order.id, {
+        eventAddress: locAddress.trim(),
+        mapsUrl: cleanMapsUrl,
+        deliveryNotes: locNotes.trim() || null,
+        locationConfirmed: locConfirmed,
+        locationSource: nextSource,
+      });
+      setLocationModalOpen(false);
+    } catch (err) {
+      setLocError(
+        err instanceof ApiClientError ? `${err.message} (${err.code})` : 'No se pudo guardar la ubicación.'
+      );
+    } finally {
+      setLocSaving(false);
+    }
+  };
+
+  const handleSendWhatsAppConfirmation = async () => {
+    setSendingConfirmation(true);
+    setActionError(null);
+    try {
+      const res = await sendOrderConfirmation(order.id);
+      setConfirmationFeedback(res);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? `${err.message} (${err.code})`
+          : 'No se pudo enviar la confirmación por WhatsApp.'
+      );
+    } finally {
+      setSendingConfirmation(false);
+    }
+  };
   const headerActionLabel = canAssign
     ? 'Asignar'
     : order.status === 'in_pickup'
@@ -287,12 +439,7 @@ export default function AdminOrderDetailScreen() {
                     <Icon name="refresh" size={16} color={Colors.text} />
                   </Pressable>
                   <Pressable
-                    onPress={() => {
-                      const url = `https://www.google.com/maps/search/?api=1&query=${order.lat},${order.lng}`;
-                      Linking.openURL(url).catch(() =>
-                        Alert.alert('Dirección', order.eventAddress)
-                      );
-                    }}
+                    onPress={openGoogleMaps}
                     style={({ pressed }) => [styles.quickCircleBtn, pressed && { opacity: 0.76 }]}
                     accessibilityRole="button"
                     accessibilityLabel="Abrir mapa"
@@ -786,9 +933,132 @@ export default function AdminOrderDetailScreen() {
               </Card>
             ) : null}
 
+            {/* Location Verification & WhatsApp Confirmation Card */}
+            <Card
+              style={{
+                borderColor: order.locationConfirmed ? Colors.mintBorder : Colors.coralBorder,
+              }}
+            >
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>Ubicación y confirmación</Text>
+                <Badge
+                  label={order.locationConfirmed ? 'Ubicación confirmada' : 'Sin confirmar'}
+                  bg={order.locationConfirmed ? Colors.mintSoft : Colors.coralSoft}
+                  text={order.locationConfirmed ? Colors.mint : Colors.coralWarm}
+                  border={order.locationConfirmed ? Colors.mintBorder : Colors.coralBorder}
+                />
+              </View>
+
+              <View style={styles.pillsRow}>
+                <Badge {...locationSourceMeta} />
+                {order.mapsUrl ? (
+                  <Badge
+                    label="Google Maps listo"
+                    bg={Colors.mintSoft}
+                    text={Colors.mint}
+                    border={Colors.mintBorder}
+                  />
+                ) : null}
+              </View>
+
+              <Text style={styles.noteText}>{order.eventAddress}</Text>
+              {order.mapsUrl ? (
+                <Text style={styles.helperText} numberOfLines={1}>
+                  {order.mapsUrl}
+                </Text>
+              ) : null}
+
+              <View style={styles.btnStack}>
+                <View style={styles.rowBtns}>
+                  <View style={{ flex: 1 }}>
+                    <Button
+                      label="Abrir Maps"
+                      icon="directions"
+                      variant="secondary"
+                      pill
+                      fullWidth
+                      onPress={openGoogleMaps}
+                    />
+                  </View>
+                  {canEditLocation ? (
+                    <View style={{ flex: 1 }}>
+                      <Button
+                        label="Editar / Confirmar"
+                        icon="edit"
+                        variant="primary"
+                        pill
+                        fullWidth
+                        onPress={openLocationModal}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+
+                {canEditLocation ? (
+                  <Button
+                    label={
+                      sendingConfirmation
+                        ? 'Enviando por WhatsApp...'
+                        : 'Enviar confirmación por WhatsApp'
+                    }
+                    icon="phone"
+                    variant="brand"
+                    pill
+                    fullWidth
+                    loading={sendingConfirmation}
+                    disabled={sendingConfirmation}
+                    onPress={() => void handleSendWhatsAppConfirmation()}
+                  />
+                ) : null}
+              </View>
+
+              {confirmationFeedback ? (
+                <View style={styles.noteBox}>
+                  <Text style={styles.noteLabel}>
+                    Confirmación enviada ({confirmationFeedback.mode.toUpperCase()})
+                  </Text>
+                  <Text style={styles.noteText}>{confirmationFeedback.messagePreview}</Text>
+                </View>
+              ) : null}
+            </Card>
+
+            {/* Contracted Packages Section */}
+            {order.packagesSnapshot.length > 0 ? (
+              <Card style={{ borderColor: Colors.primaryBorder }}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>Paquetes contratados</Text>
+                  <Badge
+                    label={`${order.packagesSnapshot.length} paquete(s)`}
+                    bg={Colors.primarySoft}
+                    text={Colors.lilac}
+                    border={Colors.primaryBorder}
+                  />
+                </View>
+                {order.packagesSnapshot.map((pkg) => (
+                  <View key={pkg.packageId} style={styles.noteBox}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.damageName}>
+                        {pkg.quantity}x {pkg.packageName}
+                      </Text>
+                      <Text style={styles.lineValue}>{formatMXN(pkg.lineTotal)}</Text>
+                    </View>
+                    {pkg.items.map((pi) => (
+                      <Text key={pi.productId} style={styles.helperText}>
+                        • {pi.totalQuantity}x {pi.productName} ({pi.quantityPerPackage} por paquete)
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+
             {/* Items & Financial Breakdown */}
             <Card>
-              <Text style={styles.sectionTitle}>Detalle del mobiliario</Text>
+              <Text style={styles.sectionTitle}>
+                {order.packagesSnapshot.length > 0
+                  ? 'Desglose físico de mobiliario'
+                  : 'Detalle del mobiliario'}
+              </Text>
               {order.items.map((item) => (
                 <View key={item.id} style={styles.lineRow}>
                   <Text style={styles.lineLabel}>
@@ -855,11 +1125,11 @@ export default function AdminOrderDetailScreen() {
           subtitle={`Pedido ${order.folio} · Repartidor, vehículo y horario`}
           onClose={() => setAssignModalOpen(false)}
         >
-          <WarmInput
+          <DateTimePickerField
             label="Fecha y hora programada"
-            value={scheduledAtInput}
-            onChangeText={setScheduledAtInput}
-            placeholder="YYYY-MM-DDTHH:mm"
+            modalTitle="Programar entrega"
+            value={scheduledAtDate}
+            onChange={setScheduledAtDate}
           />
 
           <Text style={styles.pickerLabel}>Responsable de entrega</Text>
@@ -914,31 +1184,85 @@ export default function AdminOrderDetailScreen() {
             })}
           </View>
 
-          <Text style={[styles.pickerLabel, { marginTop: Spacing.sm }]}>Vehículo</Text>
-          <View style={{ gap: Spacing.sm }}>
-            {vehicles.map((veh) => {
-              const active = selectedVehId === veh.id;
-              return (
-                <Pressable
-                  key={veh.id}
-                  onPress={() => setSelectedVehId(veh.id)}
-                  style={[styles.pickerItem, active && styles.pickerItemActive]}
-                >
-                  <Icon
-                    name={active ? 'checkCircle' : 'truck'}
-                    size={18}
-                    color={active ? Colors.lilac : Colors.textSecondary}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.pickerTitle}>{veh.model}</Text>
-                    <Text style={styles.pickerSub}>
-                      {veh.plates} · {veh.capacityLabel}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
+          <View style={[styles.rowBetween, { marginTop: Spacing.sm }]}>
+            <Text style={styles.pickerLabel}>Vehículo</Text>
+            <Pressable
+              onPress={() => {
+                setQuickVehError(null);
+                setQuickVehOpen((v) => !v);
+              }}
+              hitSlop={8}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: Colors.lilac }}>
+                {quickVehOpen ? 'Ocultar' : '+ Agregar vehículo'}
+              </Text>
+            </Pressable>
           </View>
+
+          {vehicles.length === 0 ? (
+            <Text style={styles.helperText}>
+              No tienes vehículos registrados todavía. Registra uno rápido aquí abajo para poder
+              asignar la ruta.
+            </Text>
+          ) : (
+            <View style={{ gap: Spacing.sm }}>
+              {vehicles.map((veh) => {
+                const active = selectedVehId === veh.id;
+                return (
+                  <Pressable
+                    key={veh.id}
+                    onPress={() => setSelectedVehId(veh.id)}
+                    style={[styles.pickerItem, active && styles.pickerItemActive]}
+                  >
+                    <Icon
+                      name={active ? 'checkCircle' : 'truck'}
+                      size={18}
+                      color={active ? Colors.lilac : Colors.textSecondary}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.pickerTitle}>{veh.model}</Text>
+                      <Text style={styles.pickerSub}>
+                        {veh.plates} · {veh.capacityLabel}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {quickVehOpen ? (
+            <View style={styles.noteBox}>
+              <Text style={styles.noteLabel}>Registro rápido de vehículo</Text>
+              <WarmInput
+                label="Modelo"
+                placeholder="Ej. Nissan NP300 / Auto propio"
+                value={quickVehModel}
+                onChangeText={setQuickVehModel}
+              />
+              <WarmInput
+                label="Placas"
+                placeholder="Ej. JAL-1234"
+                autoCapitalize="characters"
+                value={quickVehPlates}
+                onChangeText={setQuickVehPlates}
+              />
+              {quickVehError ? (
+                <Text style={[styles.escalationTitle, { color: Colors.dangerDark }]}>
+                  {quickVehError}
+                </Text>
+              ) : null}
+              <Button
+                label={savingQuickVeh ? 'Guardando...' : 'Guardar vehículo'}
+                icon="plus"
+                variant="secondary"
+                pill
+                fullWidth
+                loading={savingQuickVeh}
+                onPress={() => void handleQuickCreateVehicle()}
+              />
+            </View>
+          ) : null}
 
           <Button
             label={actionLoading ? 'Asignando...' : 'Confirmar asignación'}
@@ -950,12 +1274,9 @@ export default function AdminOrderDetailScreen() {
             loading={actionLoading}
             disabled={!selectedEmpId || !selectedVehId || actionLoading}
             onPress={() => {
-              const parsed = new Date(
-                scheduledAtInput.length === 16 ? `${scheduledAtInput}:00` : scheduledAtInput
-              );
-              const iso = Number.isNaN(parsed.getTime())
+              const iso = Number.isNaN(scheduledAtDate.getTime())
                 ? order.eventStart
-                : parsed.toISOString();
+                : scheduledAtDate.toISOString();
               void handleRunAction(async () => {
                 await assignOrderLogistics(order.id, selectedEmpId, selectedVehId, iso);
                 setAssignModalOpen(false);
@@ -969,7 +1290,7 @@ export default function AdminOrderDetailScreen() {
         <ModalSheet
           visible={closeModalOpen}
           title="Cerrar pedido e inventario"
-          subtitle="Las mermas confirmadas actualizarán damagedQty y missingQty automáticamente"
+          subtitle="Confirma las piezas dañadas o faltantes para descontarlas del inventario disponible. Si pones 0, esas piezas regresan en buen estado."
           onClose={() => setCloseModalOpen(false)}
         >
           {closeDamages.length === 0 ? (
@@ -1081,6 +1402,58 @@ export default function AdminOrderDetailScreen() {
                 setArcoModalOpen(false);
               })
             }
+          />
+        </ModalSheet>
+
+        {/* Edit / Confirm Location Modal */}
+        <ModalSheet
+          visible={locationModalOpen}
+          title="Ubicación del evento"
+          subtitle="Edita la dirección, pega un link de Google Maps o confirma la ubicación"
+          onClose={() => setLocationModalOpen(false)}
+        >
+          <WarmInput
+            label="Dirección escrita"
+            leftIcon="pin"
+            value={locAddress}
+            onChangeText={setLocAddress}
+            placeholder="Calle, número exterior/interior, colonia"
+          />
+          <WarmInput
+            label="Link de Google Maps (opcional)"
+            leftIcon="directions"
+            value={locMapsUrl}
+            onChangeText={setLocMapsUrl}
+            autoCapitalize="none"
+            placeholder="https://maps.app.goo.gl/..."
+          />
+          <WarmInput
+            label="Referencias / notas de entrega"
+            multiline
+            value={locNotes}
+            onChangeText={setLocNotes}
+            placeholder="Color de casa, entre calles, horario de acceso..."
+          />
+          <View style={styles.rowBetween}>
+            <Text style={styles.pickerTitle}>Marcar ubicación como confirmada</Text>
+            <WarmSwitch
+              value={locConfirmed}
+              accessibilityLabel="Marcar ubicación como confirmada"
+              onValueChange={setLocConfirmed}
+            />
+          </View>
+          {locError ? (
+            <Text style={[styles.escalationTitle, { color: Colors.dangerDark }]}>{locError}</Text>
+          ) : null}
+          <Button
+            label={locSaving ? 'Guardando ubicación...' : 'Guardar ubicación'}
+            icon="checkCircle"
+            variant="brand"
+            pill
+            size="lg"
+            fullWidth
+            loading={locSaving}
+            onPress={() => void handleSaveLocation()}
           />
         </ModalSheet>
 
