@@ -9,12 +9,10 @@ interface ConnectivityBannerProps {
 }
 
 export function ConnectivityBanner({ onOpenOutbox }: ConnectivityBannerProps) {
-  const { isOnline, toggleOnline, outbox, isSyncing } = useApp();
+  const { isOnline, outbox, isSyncing } = useApp();
   const pendingCount = outbox.filter(
     (m) => m.status === 'pending' || m.status === 'failed' || m.status === 'syncing'
   ).length;
-
-  const isOffline = !isOnline && !isSyncing;
 
   const bgColor = isSyncing
     ? Colors.coralSoft
@@ -39,9 +37,9 @@ export function ConnectivityBanner({ onOpenOutbox }: ConnectivityBannerProps) {
     ? 'Sincronizando cola local...'
     : isOnline
       ? pendingCount > 0
-        ? `Sincronizando · ${pendingCount} en cola`
-        : 'Sincronizado · En línea'
-      : `Cola local · ${pendingCount} pendiente${pendingCount === 1 ? '' : 's'}`;
+        ? `En línea · ${pendingCount} en cola`
+        : 'En línea · Sincronizado'
+      : `Sin señal · ${pendingCount} pendiente${pendingCount === 1 ? '' : 's'}`;
 
   return (
     <View style={styles.outerWrap}>
@@ -63,23 +61,23 @@ export function ConnectivityBanner({ onOpenOutbox }: ConnectivityBannerProps) {
           </Text>
         </Pressable>
 
-        <Pressable
-          onPress={toggleOnline}
-          style={({ pressed }) => [
-            styles.togglePill,
-            {
-              backgroundColor: 'rgba(255, 255, 255, 0.10)',
-              borderColor: isOffline ? Colors.dangerBorder : Colors.border,
-            },
-            pressed && { opacity: 0.78 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Simular cambio de señal"
-        >
-          <Text style={[styles.toggleText, { color: fgColor }]}>
-            {isOnline ? 'Simular offline' : 'Reconectar'}
-          </Text>
-        </Pressable>
+        {onOpenOutbox && pendingCount > 0 ? (
+          <Pressable
+            onPress={onOpenOutbox}
+            style={({ pressed }) => [
+              styles.togglePill,
+              {
+                backgroundColor: 'rgba(255, 255, 255, 0.10)',
+                borderColor: Colors.border,
+              },
+              pressed && { opacity: 0.78 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Ver cola de sincronización"
+          >
+            <Text style={[styles.toggleText, { color: fgColor }]}>Ver cola</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );

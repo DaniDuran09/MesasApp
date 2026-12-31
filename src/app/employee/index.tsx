@@ -33,8 +33,9 @@ export default function EmployeeRouteSheetScreen() {
     vehicles.find((v) => v.defaultDriverId === currentUser?.id) ??
     vehicles[0];
 
-  const openMaps = (lat: number, lng: number, address: string) => {
-    const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+  const openMaps = (lat: number, lng: number, address: string, mapsUrl?: string | null) => {
+    const url =
+      mapsUrl?.trim() || `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     Linking.openURL(url).catch(() => Alert.alert('Navegación', address));
   };
 
@@ -289,7 +290,9 @@ export default function EmployeeRouteSheetScreen() {
                             variant="secondary"
                             pill
                             fullWidth
-                            onPress={() => openMaps(route.lat, route.lng, route.eventAddress)}
+                            onPress={() =>
+                              openMaps(route.lat, route.lng, route.eventAddress, route.mapsUrl)
+                            }
                           />
                         </View>
                         <View style={{ flex: 1 }}>

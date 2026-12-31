@@ -15,10 +15,8 @@ export default function EmployeeOutboxScreen() {
     outbox,
     isOnline,
     networkConnected,
-    simulatedOffline,
     isSyncing,
     syncOutboxNow,
-    toggleOnline,
     retryOutboxItem,
     clearSyncedOutbox,
   } = useApp();
@@ -66,8 +64,7 @@ export default function EmployeeOutboxScreen() {
                   fotografías en 3 pasos.
                 </Text>
                 <Text style={styles.netMeta}>
-                  Red dispositivo (NetInfo): {networkConnected ? 'Conectado' : 'Sin señal'} ·{' '}
-                  {simulatedOffline ? 'Simulación offline activa' : 'Modo normal'}
+                  Estado de red: {networkConnected ? 'Conectado' : 'Sin señal'}
                 </Text>
               </View>
             </View>
@@ -82,18 +79,6 @@ export default function EmployeeOutboxScreen() {
                 fullWidth
                 disabled={!isOnline || pendingCount === 0 || isSyncing}
                 onPress={() => void syncOutboxNow()}
-              />
-              <Button
-                label={
-                  simulatedOffline
-                    ? 'Desactivar simulación offline'
-                    : 'Simular pérdida de señal (Offline)'
-                }
-                icon={isOnline ? 'wifiOff' : 'wifi'}
-                variant="secondary"
-                pill
-                fullWidth
-                onPress={toggleOnline}
               />
               {syncedCount > 0 ? (
                 <Button

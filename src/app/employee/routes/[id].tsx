@@ -28,6 +28,7 @@ export default function EmployeeRouteDetailScreen() {
   const { id, orderId } = useLocalSearchParams<{ id: string; orderId?: string }>();
   const router = useRouter();
   const {
+    currentUser,
     fulfillments,
     isOnline,
     toggleChecklistItem,
@@ -39,6 +40,7 @@ export default function EmployeeRouteDetailScreen() {
     captureSignature,
     finishDelivery,
     addDamageReport,
+    removeDamageReport,
     finishPickupReport,
   } = useApp();
 
@@ -100,28 +102,12 @@ export default function EmployeeRouteDetailScreen() {
     }
   };
 
-  const handleCaptureEvidence = async (source: 'camera' | 'library' | 'demo') => {
+  const handleCaptureEvidence = async (source: 'camera' | 'library') => {
     if (!photoPickerType) return;
     const evType = photoPickerType;
     setCapturingPhoto(true);
     setActionError(null);
     try {
-      if (source === 'demo') {
-        const count =
-          evType === 'delivery' ? deliveryPhotos.length + 1 : pickupPhotos.length + 1;
-        await addPhotoEvidence(route.id, evType, {
-          label:
-            evType === 'delivery'
-              ? `Foto montaje / entrega #${count}`
-              : `Foto recolección #${count}`,
-          notes: isOnline
-            ? 'Encolada para subida 3 pasos Presigned S3'
-            : 'Guardada en Outbox SQLite local',
-        });
-        setPhotoPickerType(null);
-        return;
-      }
-
       const photo = await captureAndCompressPhoto(source);
       if (!photo) {
         setCapturingPhoto(false);
@@ -152,12 +138,18 @@ export default function EmployeeRouteDetailScreen() {
   };
 
   const openDamageModal = () => {
+    setDamageKind('damaged');
     setDamageProductId(route.pickupChecklist[0]?.productId ?? '');
     setDamageQty(1);
     setDamageNotes('');
     setDamagePhotoUri(undefined);
     setDamageModal(true);
   };
+
+  const selectedDamageProduct = route.pickupChecklist.find(
+    (c) => c.productId === damageProductId
+  );
+  const maxDamageQty = Math.max(1, selectedDamageProduct?.expectedQty ?? 1);
 
   const handleCaptureDamagePhoto = async (source: 'camera' | 'library') => {
     setCapturingPhoto(true);
@@ -237,7 +229,9 @@ export default function EmployeeRouteDetailScreen() {
                   variant="secondary"
                   pill
                   onPress={() => {
-                    const url = `https://www.google.com/maps/search/?api=1&query=${route.lat},${route.lng}`;
+                    const url =
+                      route.mapsUrl?.trim() ||
+                      `https://www.google.com/maps/search/?api=1&query=${route.lat},${route.lng}`;
                     Linking.openURL(url).catch(() =>
                       Alert.alert('Dirección', route.eventAddress)
                     );
@@ -489,9 +483,10 @@ export default function EmployeeRouteDetailScreen() {
                         </Pressable>
 
                         <View style={styles.stepperRow}>
-                          <Text style={styles.stepperLabel}>Recogidas OK:</Text>
+                          <Text style={styles.stepperLabel}>Recogidas:</Text>
                           <View style={styles.stepper}>
                             <Pressable
+                              disabled={item.checkedQty <= 0}
                               onPress={() =>
                                 updateChecklistQty(
                                   route.id,
@@ -500,12 +495,16 @@ export default function EmployeeRouteDetailScreen() {
                                   item.checkedQty - 1
                                 )
                               }
-                              style={styles.stepBtn}
+                              style={[
+                                styles.stepBtn,
+                                item.checkedQty <= 0 && { opacity: 0.35 },
+                              ]}
                             >
                               <Icon name="minus" size={19} color={Colors.text} />
                             </Pressable>
                             <Text style={styles.stepVal}>{item.checkedQty}</Text>
                             <Pressable
+                              disabled={item.checkedQty >= item.expectedQty}
                               onPress={() =>
                                 updateChecklistQty(
                                   route.id,
@@ -514,7 +513,10 @@ export default function EmployeeRouteDetailScreen() {
                                   item.checkedQty + 1
                                 )
                               }
-                              style={styles.stepBtn}
+                              style={[
+                                styles.stepBtn,
+                                item.checkedQty >= item.expectedQty && { opacity: 0.35 },
+                              ]}
                             >
                               <Icon name="plus" size={19} color={Colors.text} />
                             </Pressable>
@@ -571,7 +573,21 @@ export default function EmployeeRouteDetailScreen() {
                           dr.kind === 'damaged' ? Colors.coralBorder : Colors.dangerBorder
                         }
                       />
-                      <Text style={styles.damageQty}>{dr.quantity} pzas</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
+                        <Text style={styles.damageQty}>{dr.quantity} pzas</Text>
+                        <Pressable
+                          onPress={() => removeDamageReport(route.id, dr.id)}
+                          hitSlop={8}
+                          style={({ pressed }) => [
+                            styles.deleteDamageBtn,
+                            pressed && { opacity: 0.72 },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Eliminar reporte de ${dr.productName}`}
+                        >
+                          <Icon name="close" size={14} color={Colors.dangerDark} />
+                        </Pressable>
+                      </View>
                     </View>
                     <Text style={styles.checkName}>{dr.productName}</Text>
                     <Text style={styles.checkQty}>{dr.notes}</Text>
@@ -616,6 +632,17 @@ export default function EmployeeRouteDetailScreen() {
                   </Text>
                 </View>
               </View>
+              {currentUser?.role === 'admin' || currentUser?.apiRole === 'superadmin' ? (
+                <Button
+                  label="Ir al pedido para cierre definitivo"
+                  icon="checkCircle"
+                  variant="success"
+                  pill
+                  size="lg"
+                  fullWidth
+                  onPress={() => router.replace(`/admin/orders/${route.orderId}`)}
+                />
+              ) : null}
               <Button
                 label="Volver a hoja de ruta"
                 icon="back"
@@ -659,15 +686,6 @@ export default function EmployeeRouteDetailScreen() {
             fullWidth
             disabled={capturingPhoto}
             onPress={() => void handleCaptureEvidence('library')}
-          />
-          <Button
-            label="Adjuntar evidencia rápida (demo / web)"
-            icon="checkCircle"
-            variant="ghost"
-            pill
-            fullWidth
-            disabled={capturingPhoto}
-            onPress={() => void handleCaptureEvidence('demo')}
           />
         </ModalSheet>
 
@@ -751,14 +769,17 @@ export default function EmployeeRouteDetailScreen() {
             </Pressable>
           </View>
 
-          <Text style={styles.fieldLabel}>Artículo afectado</Text>
+          <Text style={styles.fieldLabel}>Artículo afectado (1 artículo por reporte)</Text>
           <View style={{ gap: Spacing.xs + 2 }}>
             {route.pickupChecklist.map((c) => {
               const active = damageProductId === c.productId;
               return (
                 <Pressable
                   key={c.productId}
-                  onPress={() => setDamageProductId(c.productId)}
+                  onPress={() => {
+                    setDamageProductId(c.productId);
+                    setDamageQty((prev) => Math.min(Math.max(1, prev), Math.max(1, c.expectedQty)));
+                  }}
                   style={[styles.prodOpt, active && styles.prodOptActive]}
                 >
                   <Icon
@@ -766,25 +787,29 @@ export default function EmployeeRouteDetailScreen() {
                     size={17}
                     color={active ? Colors.lilac : Colors.textSecondary}
                   />
-                  <Text style={styles.prodOptText}>{c.name}</Text>
+                  <Text style={styles.prodOptText}>
+                    {c.name} (máx. {c.expectedQty})
+                  </Text>
                 </Pressable>
               );
             })}
           </View>
 
           <View style={styles.stepperRow}>
-            <Text style={styles.fieldLabel}>Cantidad afectada</Text>
+            <Text style={styles.fieldLabel}>Cantidad afectada (máx. {maxDamageQty})</Text>
             <View style={styles.stepper}>
               <Pressable
+                disabled={damageQty <= 1}
                 onPress={() => setDamageQty((q) => Math.max(1, q - 1))}
-                style={styles.stepBtn}
+                style={[styles.stepBtn, damageQty <= 1 && { opacity: 0.35 }]}
               >
                 <Icon name="minus" size={16} color={Colors.text} />
               </Pressable>
               <Text style={styles.stepVal}>{damageQty}</Text>
               <Pressable
-                onPress={() => setDamageQty((q) => q + 1)}
-                style={styles.stepBtn}
+                disabled={damageQty >= maxDamageQty}
+                onPress={() => setDamageQty((q) => Math.min(maxDamageQty, q + 1))}
+                style={[styles.stepBtn, damageQty >= maxDamageQty && { opacity: 0.35 }]}
               >
                 <Icon name="plus" size={16} color={Colors.text} />
               </Pressable>
@@ -1006,6 +1031,16 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: Colors.text,
+  },
+  deleteDamageBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: Colors.dangerBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   damageThumb: {
     width: '100%',

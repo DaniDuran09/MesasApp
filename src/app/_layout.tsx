@@ -14,7 +14,7 @@ function RootNavigator() {
   const { currentUser, isHydrating } = useApp();
   const isAdminGroup =
     currentUser?.role === 'admin' || currentUser?.apiRole === 'superadmin';
-  const isEmployeeGroup = currentUser?.role === 'employee';
+  const canAccessFieldRoutes = Boolean(currentUser);
 
   if (isHydrating) {
     return (
@@ -51,7 +51,7 @@ function RootNavigator() {
       <Stack.Protected guard={isAdminGroup}>
         <Stack.Screen name="admin" />
       </Stack.Protected>
-      <Stack.Protected guard={isEmployeeGroup}>
+      <Stack.Protected guard={canAccessFieldRoutes}>
         <Stack.Screen name="employee" />
       </Stack.Protected>
     </Stack>
