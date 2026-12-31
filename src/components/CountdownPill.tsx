@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
-import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
+import { BadgeTones } from '@/components/StatusBadge';
+import { Radii, Spacing, Typography } from '@/constants/theme';
 
 export function CountdownPill({ expiresAt }: { expiresAt: string }) {
   const [remainingMin, setRemainingMin] = useState(() =>
@@ -22,30 +23,20 @@ export function CountdownPill({ expiresAt }: { expiresAt: string }) {
   const hrs = Math.floor(remainingMin / 60);
   const mins = remainingMin % 60;
   const label = hrs > 0 ? `Vence en ${hrs}h ${mins}m` : `Vence en ${mins}m`;
+  const tone = urgent ? BadgeTones.crimson : BadgeTones.ochre;
 
   return (
     <View
       style={[
         styles.pill,
         {
-          backgroundColor: Colors.coralSoft,
-          borderColor: urgent ? Colors.coralStrong : Colors.coralBorder,
+          backgroundColor: tone.bg,
+          borderColor: tone.border,
         },
       ]}
     >
-      <Icon
-        name="timer"
-        size={13}
-        color={urgent ? Colors.coralStrong : Colors.coralWarm}
-      />
-      <Text
-        style={[
-          styles.label,
-          { color: urgent ? Colors.coralWarm : Colors.coralWarm },
-        ]}
-      >
-        {label}
-      </Text>
+      <Icon name="timer" size={13} color={tone.text} />
+      <Text style={[styles.label, { color: tone.text }]}>{label}</Text>
     </View>
   );
 }

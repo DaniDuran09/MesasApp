@@ -633,44 +633,53 @@ export default function AdminInventoryScreen() {
                         </View>
                       </View>
 
-                      {/* 4 Clear Stock Pills: Total, Disponible, Dañado (Coral), Faltante */}
+                      {/* 4 Clear Stock Pills: Total, Disponible, Dañado, Faltante */}
                       <View style={styles.stockGrid}>
-                        <View style={styles.stockPill}>
-                          <Text style={styles.stockVal}>{p.totalQty}</Text>
-                          <Text style={styles.stockLabel}>Total</Text>
-                        </View>
                         <View
                           style={[
                             styles.stockPill,
-                            { backgroundColor: Colors.mintSoft, borderColor: Colors.mintBorder },
-                          ]}
-                        >
-                          <Text style={[styles.stockVal, { color: Colors.mint }]}>
-                            {available}
-                          </Text>
-                          <Text style={[styles.stockLabel, { color: Colors.mint }]}>Disponible</Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.stockPill,
-                            p.damagedQty > 0 && {
-                              backgroundColor: Colors.coralSoft,
-                              borderColor: Colors.coralBorder,
+                            {
+                              backgroundColor: BadgeTones.graphite.bg,
+                              borderColor: BadgeTones.graphite.border,
                             },
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.stockVal,
-                              { color: p.damagedQty > 0 ? Colors.coralWarm : Colors.text },
-                            ]}
-                          >
+                          <Text style={[styles.stockVal, { color: '#FFFFFF' }]}>{p.totalQty}</Text>
+                          <Text style={[styles.stockLabel, { color: '#D4D4D8' }]}>Total</Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.stockPill,
+                            {
+                              backgroundColor: BadgeTones.forest.bg,
+                              borderColor: BadgeTones.forest.border,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.stockVal, { color: '#FFFFFF' }]}>{available}</Text>
+                          <Text style={[styles.stockLabel, { color: '#E2F3E8' }]}>Disponible</Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.stockPill,
+                            p.damagedQty > 0
+                              ? {
+                                  backgroundColor: BadgeTones.ochre.bg,
+                                  borderColor: BadgeTones.ochre.border,
+                                }
+                              : {
+                                  backgroundColor: BadgeTones.graphite.bg,
+                                  borderColor: BadgeTones.graphite.border,
+                                },
+                          ]}
+                        >
+                          <Text style={[styles.stockVal, { color: '#FFFFFF' }]}>
                             {p.damagedQty}
                           </Text>
                           <Text
                             style={[
                               styles.stockLabel,
-                              { color: p.damagedQty > 0 ? Colors.coralWarm : Colors.textSecondary },
+                              { color: p.damagedQty > 0 ? '#FEF3C7' : '#D4D4D8' },
                             ]}
                           >
                             Dañado
@@ -679,24 +688,24 @@ export default function AdminInventoryScreen() {
                         <View
                           style={[
                             styles.stockPill,
-                            p.missingQty > 0 && {
-                              backgroundColor: Colors.dangerSoft,
-                              borderColor: Colors.dangerBorder,
-                            },
+                            p.missingQty > 0
+                              ? {
+                                  backgroundColor: BadgeTones.crimson.bg,
+                                  borderColor: BadgeTones.crimson.border,
+                                }
+                              : {
+                                  backgroundColor: BadgeTones.graphite.bg,
+                                  borderColor: BadgeTones.graphite.border,
+                                },
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.stockVal,
-                              { color: p.missingQty > 0 ? Colors.dangerDark : Colors.text },
-                            ]}
-                          >
+                          <Text style={[styles.stockVal, { color: '#FFFFFF' }]}>
                             {p.missingQty}
                           </Text>
                           <Text
                             style={[
                               styles.stockLabel,
-                              { color: p.missingQty > 0 ? Colors.dangerDark : Colors.textSecondary },
+                              { color: p.missingQty > 0 ? '#FFE4E6' : '#D4D4D8' },
                             ]}
                           >
                             Faltante

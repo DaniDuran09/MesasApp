@@ -224,15 +224,15 @@ export default function AdminOrdersScreen() {
                   style={[
                     styles.teamAvatarCircle,
                     myAssignedRoutesCount > 0 && {
-                      borderColor: Colors.mintBorder,
-                      backgroundColor: Colors.mintSoft,
+                      borderColor: 'transparent',
+                      backgroundColor: BadgeTones.forest.bg,
                     },
                   ]}
                 >
                   <Icon
                     name="route"
                     size={20}
-                    color={myAssignedRoutesCount > 0 ? Colors.mint : Colors.text}
+                    color="#FFFFFF"
                   />
                 </View>
                 {myAssignedRoutesCount > 0 ? (
@@ -267,35 +267,38 @@ export default function AdminOrdersScreen() {
               </Pressable>
             ))}
 
-            {vehicles.map((veh) => (
-              <Pressable
-                key={veh.id}
-                onPress={() => router.push('/admin/logistics')}
-                style={({ pressed }) => [styles.teamItem, pressed && { opacity: 0.8 }]}
-              >
-                <View style={styles.teamAvatarWrap}>
-                  <View style={styles.teamAvatarCircle}>
-                    <Icon name="truck" size={19} color={Colors.text} />
+            {vehicles.map((veh) => {
+              const vehTone =
+                veh.status === 'disponible'
+                  ? BadgeTones.forest
+                  : veh.status === 'en_ruta'
+                    ? BadgeTones.navy
+                    : BadgeTones.ochre;
+              return (
+                <Pressable
+                  key={veh.id}
+                  onPress={() => router.push('/admin/logistics')}
+                  style={({ pressed }) => [styles.teamItem, pressed && { opacity: 0.8 }]}
+                >
+                  <View style={styles.teamAvatarWrap}>
+                    <View
+                      style={[
+                        styles.teamAvatarCircle,
+                        {
+                          backgroundColor: vehTone.bg,
+                          borderColor: vehTone.border,
+                        },
+                      ]}
+                    >
+                      <Icon name="truck" size={19} color="#FFFFFF" />
+                    </View>
                   </View>
-                  <View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor:
-                          veh.status === 'disponible'
-                            ? Colors.mintStrong
-                            : veh.status === 'en_ruta'
-                              ? Colors.coralStrong
-                              : Colors.coralWarm,
-                      },
-                    ]}
-                  />
-                </View>
-                <Text style={styles.teamLabel} numberOfLines={1}>
-                  {veh.plates}
-                </Text>
-              </Pressable>
-            ))}
+                  <Text style={styles.teamLabel} numberOfLines={1}>
+                    {veh.plates}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </ScrollView>
 
           {/* Hero Carousel: Pre-reservas por confirmar y Alertas */}
@@ -485,7 +488,7 @@ export default function AdminOrdersScreen() {
                     {/* Top Row: Sky-Blue Date Tag + Status Badge */}
                     <View style={styles.orderTop}>
                       <View style={styles.datePill}>
-                        <Icon name="calendar" size={12} color={Colors.sky} />
+                        <Icon name="calendar" size={12} color="#FFFFFF" />
                         <Text style={styles.datePillText}>{order.eventDateLabel}</Text>
                       </View>
                       <OrderStatusBadge status={order.status} />
@@ -543,7 +546,7 @@ export default function AdminOrdersScreen() {
                       </Text>
                       {needsDispatch ? (
                         <View style={styles.quickAssignPill}>
-                          <Icon name="truck" size={13} color={Colors.sky} />
+                          <Icon name="truck" size={13} color="#FFFFFF" />
                           <Text style={styles.quickAssignText}>Asignar</Text>
                         </View>
                       ) : (
@@ -682,9 +685,9 @@ const styles = StyleSheet.create({
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: Colors.surface,
+    backgroundColor: BadgeTones.graphite.bg,
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
+    borderColor: BadgeTones.graphite.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -852,8 +855,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: Colors.skySoft,
-    borderColor: Colors.skyBorder,
+    backgroundColor: BadgeTones.navy.bg,
+    borderColor: BadgeTones.navy.border,
     borderWidth: 1,
     borderRadius: Radii.pill,
     paddingHorizontal: Spacing.sm + 2,
@@ -863,7 +866,7 @@ const styles = StyleSheet.create({
     ...Typography.numeric,
     fontSize: 11,
     fontWeight: '700',
-    color: Colors.sky,
+    color: '#FFFFFF',
   },
   customerRow: {
     flexDirection: 'row',
@@ -911,9 +914,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: Colors.skySoft,
+    backgroundColor: BadgeTones.navy.bg,
     borderWidth: 1,
-    borderColor: Colors.skyBorder,
+    borderColor: BadgeTones.navy.border,
     borderRadius: Radii.pill,
     paddingHorizontal: Spacing.sm + 4,
     paddingVertical: 5,
@@ -921,7 +924,7 @@ const styles = StyleSheet.create({
   quickAssignText: {
     fontSize: 12,
     fontWeight: '700',
-    color: Colors.sky,
+    color: '#FFFFFF',
   },
   viewDetail: {
     flexDirection: 'row',

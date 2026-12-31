@@ -10,7 +10,7 @@ import { ConnectivityBanner } from '@/components/ConnectivityBanner';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
-import { FulfillmentStatusBadge } from '@/components/StatusBadge';
+import { BadgeTones, FulfillmentStatusBadge } from '@/components/StatusBadge';
 import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
 
@@ -188,10 +188,10 @@ export default function EmployeeRouteSheetScreen() {
                     borderRadius={Radii.xl}
                     style={styles.routeCard}
                   >
-                    {/* Top Schedule (Sky Blue) + Status Badge (Coral/Mint) */}
+                    {/* Top Schedule + Status Badge */}
                     <View style={styles.routeTop}>
                       <View style={styles.schedulePill}>
-                        <Icon name="clock" size={13} color={Colors.sky} />
+                        <Icon name="clock" size={13} color="#FFFFFF" />
                         <Text style={styles.schedulePillText}>
                           {route.scheduledTimeLabel} · {isPickup ? 'RECOLECCIÓN' : 'ENTREGA'}
                         </Text>
@@ -208,38 +208,27 @@ export default function EmployeeRouteSheetScreen() {
                       <View
                         style={[
                           styles.syncIndicatorPill,
-                          {
-                            backgroundColor:
-                              route.pendingSyncCount > 0 || !isOnline
-                                ? Colors.coralSoft
-                                : Colors.mintSoft,
-                            borderColor:
-                              route.pendingSyncCount > 0 || !isOnline
-                                ? Colors.coralBorder
-                                : Colors.mintBorder,
-                          },
+                          route.pendingSyncCount > 0 || !isOnline
+                            ? {
+                                backgroundColor: BadgeTones.ochre.bg,
+                                borderColor: BadgeTones.ochre.border,
+                              }
+                            : {
+                                backgroundColor: BadgeTones.forest.bg,
+                                borderColor: BadgeTones.forest.border,
+                              },
                         ]}
                       >
                         <View
                           style={[
                             styles.syncDot,
-                            {
-                              backgroundColor:
-                                route.pendingSyncCount > 0 || !isOnline
-                                  ? Colors.coralWarm
-                                  : Colors.mint,
-                            },
+                            { backgroundColor: '#FFFFFF' },
                           ]}
                         />
                         <Text
                           style={[
                             styles.syncIndicatorText,
-                            {
-                              color:
-                                route.pendingSyncCount > 0 || !isOnline
-                                  ? Colors.coralWarm
-                                  : Colors.mint,
-                            },
+                            { color: '#FFFFFF' },
                           ]}
                         >
                           {route.pendingSyncCount > 0
@@ -464,8 +453,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: Colors.skySoft,
-    borderColor: Colors.skyBorder,
+    backgroundColor: BadgeTones.navy.bg,
+    borderColor: BadgeTones.navy.border,
     borderWidth: 1,
     borderRadius: Radii.pill,
     paddingHorizontal: Spacing.sm + 4,
@@ -475,7 +464,7 @@ const styles = StyleSheet.create({
     ...Typography.numeric,
     fontSize: 11,
     fontWeight: '700',
-    color: Colors.sky,
+    color: '#FFFFFF',
   },
   titleRow: {
     flexDirection: 'row',
