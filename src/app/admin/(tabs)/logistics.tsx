@@ -20,7 +20,7 @@ import { Badge } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
-import { ApiClientError } from '@/types/api';
+import { ApiClientError, toMoneyNumber } from '@/types/api';
 
 const VEHICLE_STATUS_META = {
   disponible: {
@@ -52,10 +52,12 @@ export default function AdminLogisticsScreen() {
     users,
     shippingZones,
     fulfillments,
+    tenantSettings,
     toggleVehicleStatus,
     createShippingZone,
     createVehicle,
     createEmployee,
+    updateTenantSettings,
     logout,
   } = useApp();
 
@@ -103,6 +105,60 @@ export default function AdminLogisticsScreen() {
   const [empRole, setEmpRole] = useState<'employee' | 'admin'>('employee');
   const [savingEmp, setSavingEmp] = useState(false);
   const [empError, setEmpError] = useState<string | null>(null);
+
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [setDefaultShipping, setSetDefaultShipping] = useState('0');
+  const [setDefaultManeuver, setSetDefaultManeuver] = useState('0');
+  const [setDefaultNight, setSetDefaultNight] = useState('0');
+  const [setPreReserveHours, setSetPreReserveHours] = useState('2');
+  const [setOriginAddress, setSetOriginAddress] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const openSettingsModal = () => {
+    setSetDefaultShipping(String(toMoneyNumber(tenantSettings?.defaultShippingFee ?? 0)));
+    setSetDefaultManeuver(String(toMoneyNumber(tenantSettings?.defaultManeuverFee ?? 0)));
+    setSetDefaultNight(String(toMoneyNumber(tenantSettings?.defaultNightDeliveryFee ?? 0)));
+    setSetPreReserveHours(String(tenantSettings?.preReserveHours ?? 2));
+    setSetOriginAddress(tenantSettings?.originAddress ?? '');
+    setSettingsError(null);
+    setSettingsModalOpen(true);
+  };
+
+  const handleSaveSettings = async () => {
+    const ship = Number.parseFloat(setDefaultShipping);
+    const man = Number.parseFloat(setDefaultManeuver);
+    const night = Number.parseFloat(setDefaultNight);
+    const hours = Number.parseInt(setPreReserveHours, 10);
+
+    if (!Number.isFinite(ship) || ship < 0 || !Number.isFinite(man) || man < 0 || !Number.isFinite(night) || night < 0) {
+      setSettingsError('Las tarifas deben ser números mayores o iguales a 0.');
+      return;
+    }
+    if (!Number.isFinite(hours) || hours < 1 || hours > 72) {
+      setSettingsError('La vigencia de pre-reserva debe estar entre 1 y 72 horas.');
+      return;
+    }
+
+    setSavingSettings(true);
+    setSettingsError(null);
+    try {
+      await updateTenantSettings({
+        defaultShippingFee: ship,
+        defaultManeuverFee: man,
+        defaultNightDeliveryFee: night,
+        preReserveHours: hours,
+        originAddress: setOriginAddress.trim() || null,
+      });
+      setSettingsModalOpen(false);
+    } catch (err) {
+      setSettingsError(
+        err instanceof ApiClientError ? err.message : 'Error al guardar tarifas del negocio.'
+      );
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const handleSaveEmployee = async () => {
     if (!empName.trim() || !empPhone.trim() || empPassword.length < 6) {
@@ -417,6 +473,64 @@ export default function AdminLogisticsScreen() {
             );
           })}
 
+          {/* Default Business Pricing & Operations Settings */}
+          <View style={[styles.sectionHeader, { marginTop: Spacing.xs }]}>
+            <Text style={styles.sectionTitle}>Tarifas por defecto del negocio</Text>
+            <Button
+              label="Editar"
+              icon="edit"
+              variant="secondary"
+              pill
+              size="sm"
+              onPress={openSettingsModal}
+            />
+          </View>
+
+          <Card>
+            <Text style={styles.itemSub}>
+              Se aplican automáticamente cuando no coincide una zona de flete. Usa $0 si el envío o
+              recargo ya está incluido en tus precios.
+            </Text>
+            <View style={styles.metricsRow}>
+              <View style={styles.metricBox}>
+                <Text style={styles.metricVal}>
+                  {toMoneyNumber(tenantSettings?.defaultShippingFee) === 0
+                    ? '$0'
+                    : formatMXN(toMoneyNumber(tenantSettings?.defaultShippingFee))}
+                </Text>
+                <Text style={styles.metricLabel}>
+                  {toMoneyNumber(tenantSettings?.defaultShippingFee) === 0
+                    ? 'Flete (Incluido)'
+                    : 'Flete base'}
+                </Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricBox}>
+                <Text style={styles.metricVal}>
+                  {toMoneyNumber(tenantSettings?.defaultManeuverFee) === 0
+                    ? '$0'
+                    : formatMXN(toMoneyNumber(tenantSettings?.defaultManeuverFee))}
+                </Text>
+                <Text style={styles.metricLabel}>Maniobra</Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricBox}>
+                <Text style={styles.metricVal}>
+                  {toMoneyNumber(tenantSettings?.defaultNightDeliveryFee) === 0
+                    ? '$0'
+                    : formatMXN(toMoneyNumber(tenantSettings?.defaultNightDeliveryFee))}
+                </Text>
+                <Text style={styles.metricLabel}>Nocturno</Text>
+              </View>
+            </View>
+            <Text style={styles.footerMeta}>
+              Vigencia pre-reserva: {tenantSettings?.preReserveHours ?? 2}h
+              {tenantSettings?.originAddress
+                ? ` · Bodega: ${tenantSettings.originAddress}`
+                : ''}
+            </Text>
+          </Card>
+
           {/* Shipping Zones */}
           <View style={[styles.sectionHeader, { marginTop: Spacing.xs }]}>
             <Text style={styles.sectionTitle}>Zonas de flete ({shippingZones.length})</Text>
@@ -608,6 +722,68 @@ export default function AdminLogisticsScreen() {
           size="lg"
           loading={savingEmp}
           onPress={handleSaveEmployee}
+        />
+      </ModalSheet>
+
+      {/* Business Pricing & Operations Settings Modal */}
+      <ModalSheet
+        visible={settingsModalOpen}
+        title="Tarifas por defecto"
+        subtitle="Pon $0 en cualquier cargo si ya está incluido en tus precios"
+        onClose={() => setSettingsModalOpen(false)}
+      >
+        <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Flete base (MXN)"
+            keyboardType="decimal-pad"
+            value={setDefaultShipping}
+            onChangeText={setSetDefaultShipping}
+            placeholder="0"
+          />
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Maniobra (MXN)"
+            keyboardType="decimal-pad"
+            value={setDefaultManeuver}
+            onChangeText={setSetDefaultManeuver}
+            placeholder="0"
+          />
+        </View>
+        <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Nocturno (MXN)"
+            keyboardType="decimal-pad"
+            value={setDefaultNight}
+            onChangeText={setSetDefaultNight}
+            placeholder="0"
+          />
+          <WarmInput
+            containerStyle={{ flex: 1 }}
+            label="Pre-reserva (hrs)"
+            keyboardType="number-pad"
+            value={setPreReserveHours}
+            onChangeText={setSetPreReserveHours}
+            placeholder="2"
+          />
+        </View>
+        <WarmInput
+          label="Dirección de bodega / origen (opcional)"
+          placeholder="Ej. Av. López Mateos 1200, Guadalajara"
+          value={setOriginAddress}
+          onChangeText={setSetOriginAddress}
+        />
+        {settingsError ? <Text style={styles.errorText}>{settingsError}</Text> : null}
+        <Button
+          label={savingSettings ? 'Guardando tarifas...' : 'Guardar tarifas'}
+          icon="check"
+          variant="brand"
+          pill
+          fullWidth
+          size="lg"
+          loading={savingSettings}
+          onPress={() => void handleSaveSettings()}
         />
       </ModalSheet>
 
