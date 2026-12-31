@@ -6,6 +6,8 @@ import {
   ApiOrder,
   ApiOrderEvidence,
   ApiOrderItem,
+  ApiPackage,
+  ApiPackageItem,
   ApiProduct,
   ApiShippingZone,
   ApiUser,
@@ -14,6 +16,7 @@ import {
   AuthResponse,
   CloseOrderRequest,
   CreateEvidenceRequest,
+  CreatePackageRequest,
   CreateProductRequest,
   CreateShippingZoneRequest,
   CreateUserRequest,
@@ -23,7 +26,10 @@ import {
   HealthResponse,
   InventoryAdjustRequest,
   InventoryAdjustResponse,
+  LocationSource,
   LoginRequest,
+  OrderPackageItemSnapshot,
+  OrderPackageSnapshot,
   OrderStatus,
   PreReserveRequest,
   QuoteItemBreakdown,
@@ -31,10 +37,15 @@ import {
   QuoteResponse,
   RefreshResponse,
   RegisterBusinessRequest,
+  SendOrderConfirmationResponse,
   StockShortageDetail,
   SupportedImageMimeType,
+  TenantSettings,
+  UpdateOrderLocationRequest,
   UpdateOrderStatusRequest,
+  UpdatePackageRequest,
   UpdateProductRequest,
+  UpdateTenantSettingsRequest,
   UploadUrlResponse,
   UserRole,
 } from '../types/api';
@@ -82,6 +93,45 @@ function normalizeProduct(raw: unknown): ApiProduct {
     active: typeof p.active === 'boolean' ? p.active : true,
     createdAt: p.createdAt ? String(p.createdAt) : undefined,
     updatedAt: p.updatedAt ? String(p.updatedAt) : undefined,
+  };
+}
+
+function normalizePackageItem(raw: unknown): ApiPackageItem {
+  const it = (raw ?? {}) as AnyRecord;
+  const prod = it.product as AnyRecord | undefined;
+  return {
+    id: String(it.id ?? ''),
+    tenantId: String(it.tenantId ?? ''),
+    packageId: String(it.packageId ?? ''),
+    productId: String(it.productId ?? ''),
+    quantity: Number(it.quantity ?? 0),
+    product: prod
+      ? {
+          id: String(prod.id ?? ''),
+          sku: (prod.sku as string | null | undefined) ?? null,
+          name: String(prod.name ?? ''),
+          category: String(prod.category ?? 'General'),
+          dailyPrice: String(prod.dailyPrice ?? '0.00'),
+          totalQty: Number(prod.totalQty ?? prod.totalStock ?? 0),
+          active: typeof prod.active === 'boolean' ? prod.active : true,
+        }
+      : undefined,
+  };
+}
+
+function normalizePackage(raw: unknown): ApiPackage {
+  const pkg = (raw ?? {}) as AnyRecord;
+  const rawItems = Array.isArray(pkg.items) ? pkg.items : [];
+  return {
+    id: String(pkg.id ?? ''),
+    tenantId: String(pkg.tenantId ?? ''),
+    name: String(pkg.name ?? ''),
+    description: (pkg.description as string | null | undefined) ?? null,
+    dailyPrice: String(pkg.dailyPrice ?? '0.00'),
+    active: typeof pkg.active === 'boolean' ? pkg.active : true,
+    createdAt: String(pkg.createdAt ?? new Date().toISOString()),
+    updatedAt: String(pkg.updatedAt ?? new Date().toISOString()),
+    items: rawItems.map(normalizePackageItem),
   };
 }
 
@@ -148,6 +198,31 @@ function normalizeFulfillment(raw: unknown): ApiFulfillment {
   };
 }
 
+function normalizePackageSnapshot(raw: unknown): OrderPackageSnapshot {
+  const pkg = (raw ?? {}) as AnyRecord;
+  const rawItems = Array.isArray(pkg.items) ? pkg.items : [];
+  const items: OrderPackageItemSnapshot[] = rawItems.map((it) => {
+    const item = (it ?? {}) as AnyRecord;
+    return {
+      productId: String(item.productId ?? ''),
+      productName: String(item.productName ?? ''),
+      quantityPerPackage: Number(item.quantityPerPackage ?? 0),
+      totalQuantity: Number(item.totalQuantity ?? 0),
+      availableQty: Number(item.availableQty ?? 0),
+      isAvailable: item.isAvailable !== false,
+    };
+  });
+  return {
+    packageId: String(pkg.packageId ?? ''),
+    packageName: String(pkg.packageName ?? ''),
+    quantity: Number(pkg.quantity ?? 1),
+    unitPrice: Number(pkg.unitPrice ?? 0),
+    lineTotal: Number(pkg.lineTotal ?? 0),
+    isAvailable: pkg.isAvailable !== false,
+    items,
+  };
+}
+
 function normalizeOrder(raw: unknown): ApiOrder {
   const o = (raw ?? {}) as AnyRecord;
   const id = String(o.id ?? '');
@@ -181,6 +256,10 @@ function normalizeOrder(raw: unknown): ApiOrder {
     ? o.evidences.map((ev) => normalizeEvidence(ev, id))
     : [];
 
+  const rawPackagesSnapshot = Array.isArray(o.packagesSnapshot)
+    ? o.packagesSnapshot.map(normalizePackageSnapshot)
+    : null;
+
   return {
     id,
     tenantId: String(o.tenantId ?? ''),
@@ -192,6 +271,10 @@ function normalizeOrder(raw: unknown): ApiOrder {
     eventAddress: String(o.eventAddress ?? ''),
     lat: typeof o.lat === 'number' ? o.lat : null,
     lng: typeof o.lng === 'number' ? o.lng : null,
+    mapsUrl: (o.mapsUrl as string | null | undefined) ?? null,
+    locationConfirmed: Boolean(o.locationConfirmed),
+    locationConfirmedAt: (o.locationConfirmedAt as string | null | undefined) ?? null,
+    locationSource: (o.locationSource as LocationSource | undefined) ?? 'text_only',
     deliveryNotes: (o.deliveryNotes as string | null | undefined) ?? null,
     subtotalAmount: String(o.subtotalAmount ?? '0.00'),
     shippingFee: String(o.shippingFee ?? '0.00'),
@@ -201,6 +284,7 @@ function normalizeOrder(raw: unknown): ApiOrder {
     expiresAt: (o.expiresAt as string | null | undefined) ?? null,
     customer: o.customer ? normalizeCustomer(o.customer) : null,
     items,
+    packagesSnapshot: rawPackagesSnapshot,
     fulfillments,
     evidences: topEvidences.length > 0 ? topEvidences : nestedEvidences,
     createdAt: o.createdAt ? String(o.createdAt) : undefined,
@@ -223,22 +307,35 @@ function normalizeQuote(raw: unknown): QuoteResponse {
     };
   });
 
+  const packages: OrderPackageSnapshot[] = Array.isArray(q.packages)
+    ? q.packages.map(normalizePackageSnapshot)
+    : [];
+
   const existingShortages = Array.isArray(q.shortages)
     ? (q.shortages as StockShortageDetail[])
     : undefined;
-  const computedShortages: StockShortageDetail[] =
-    existingShortages ??
-    rawItems
-      .filter((it) => (it as AnyRecord)?.isAvailable === false)
-      .map((it) => {
-        const item = it as AnyRecord;
-        return {
-          productId: String(item.productId ?? ''),
-          productName: String(item.productName ?? ''),
-          requested: Number(item.requestedQty ?? item.quantity ?? 0),
-          available: Number(item.availableQty ?? 0),
-        };
-      });
+  const itemShortages: StockShortageDetail[] = rawItems
+    .filter((it) => (it as AnyRecord)?.isAvailable === false)
+    .map((it) => {
+      const item = it as AnyRecord;
+      return {
+        productId: String(item.productId ?? ''),
+        productName: String(item.productName ?? ''),
+        requested: Number(item.requestedQty ?? item.quantity ?? 0),
+        available: Number(item.availableQty ?? 0),
+      };
+    });
+  const pkgShortages: StockShortageDetail[] = packages.flatMap((pkg) =>
+    pkg.items
+      .filter((it) => !it.isAvailable)
+      .map((it) => ({
+        productId: it.productId,
+        productName: `${it.productName} (${pkg.packageName})`,
+        requested: it.totalQuantity,
+        available: it.availableQty,
+      }))
+  );
+  const computedShortages = existingShortages ?? [...itemShortages, ...pkgShortages];
 
   return {
     quoteId: String(q.quoteId ?? ''),
@@ -252,6 +349,7 @@ function normalizeQuote(raw: unknown): QuoteResponse {
     maneuverFee: Number(q.maneuverFee ?? 0),
     totalAmount: Number(q.totalAmount ?? 0),
     items,
+    packages,
     shortages: computedShortages.length > 0 ? computedShortages : undefined,
   };
 }
@@ -420,6 +518,49 @@ export const catalogApi = {
     return normalizeProduct(unwrapKey(res, 'product'));
   },
 
+  async listPackages(params?: {
+    search?: string;
+    includeInactive?: boolean;
+  }): Promise<ApiPackage[]> {
+    const sp = new URLSearchParams();
+    if (params?.search) sp.set('search', params.search);
+    if (params?.includeInactive) sp.set('includeInactive', 'true');
+    const qs = sp.toString();
+    const res = await apiClient.request<unknown>(
+      `/api/v1/catalog/packages${qs ? `?${qs}` : ''}`,
+      { method: 'GET' }
+    );
+    const list = unwrapKey<unknown[]>(res, 'packages');
+    return Array.isArray(list) ? list.map(normalizePackage) : [];
+  },
+
+  async getPackageById(id: string): Promise<ApiPackage> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/catalog/packages/${encodeURIComponent(id)}`,
+      { method: 'GET' }
+    );
+    return normalizePackage(unwrapKey(res, 'package'));
+  },
+
+  async createPackage(body: CreatePackageRequest): Promise<ApiPackage> {
+    const res = await apiClient.request<unknown>('/api/v1/catalog/packages', {
+      method: 'POST',
+      body,
+    });
+    return normalizePackage(unwrapKey(res, 'package'));
+  },
+
+  async updatePackage(id: string, body: UpdatePackageRequest): Promise<ApiPackage> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/catalog/packages/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body,
+      }
+    );
+    return normalizePackage(unwrapKey(res, 'package'));
+  },
+
   async listShippingZones(): Promise<ApiShippingZone[]> {
     const res = await apiClient.request<unknown>('/api/v1/catalog/shipping-zones', {
       method: 'GET',
@@ -574,6 +715,27 @@ export const ordersApi = {
     );
     return normalizeEvidence(unwrapKey(res, 'evidence'), id);
   },
+
+  async updateLocation(id: string, body: UpdateOrderLocationRequest): Promise<ApiOrder> {
+    const res = await apiClient.request<unknown>(
+      `/api/v1/orders/${encodeURIComponent(id)}/location`,
+      {
+        method: 'PATCH',
+        body,
+      }
+    );
+    return hydrateOrderIfNeeded(res);
+  },
+
+  sendConfirmation(id: string): Promise<SendOrderConfirmationResponse> {
+    return apiClient.request<SendOrderConfirmationResponse>(
+      `/api/v1/orders/${encodeURIComponent(id)}/send-confirmation`,
+      {
+        method: 'POST',
+        body: {},
+      }
+    );
+  },
 };
 
 export const customersApi = {
@@ -586,6 +748,23 @@ export const customersApi = {
       }
     );
     return normalizeCustomer(unwrapKey(res, 'customer'));
+  },
+};
+
+export const tenantApi = {
+  async getSettings(): Promise<TenantSettings> {
+    const res = await apiClient.request<unknown>('/api/v1/tenant/settings', {
+      method: 'GET',
+    });
+    return unwrapKey<TenantSettings>(res, 'settings');
+  },
+
+  async updateSettings(body: UpdateTenantSettingsRequest): Promise<TenantSettings> {
+    const res = await apiClient.request<unknown>('/api/v1/tenant/settings', {
+      method: 'PATCH',
+      body,
+    });
+    return unwrapKey<TenantSettings>(res, 'settings');
   },
 };
 

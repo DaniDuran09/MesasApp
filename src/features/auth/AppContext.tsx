@@ -17,6 +17,7 @@ import {
   inventoryApi,
   ordersApi,
   storageApi,
+  tenantApi,
   usersApi,
 } from '../../services/endpoints';
 import {
@@ -33,6 +34,7 @@ import {
   type VehicleStatus,
   buildAlertsFromOrders,
   mapApiOrder,
+  mapApiPackage,
   mapApiProduct,
   mapApiShippingZone,
   mapApiUser,
@@ -55,11 +57,13 @@ import {
   ApiClientError,
   type ApiInventoryLog,
   type ApiOrder,
+  type ApiPackage,
   type ApiProduct,
   type ApiShippingZone,
   type ApiUser,
   type ApiVehicle,
   type CloseOrderDamageInput,
+  type CreatePackageRequest,
   type CreateProductRequest,
   type CreateShippingZoneRequest,
   type CreateUserRequest,
@@ -71,13 +75,17 @@ import {
   type QuoteRequest,
   type QuoteResponse,
   type RegisterBusinessRequest,
+  type SendOrderConfirmationResponse,
   type SupportedImageMimeType,
+  type TenantSettings,
+  type UpdateOrderLocationRequest,
+  type UpdatePackageRequest,
   type UpdateProductRequest,
+  type UpdateTenantSettingsRequest,
   canTransitionOrderStatus,
 } from '../../types/api';
 
 const INITIAL_DEMO_OVERLAYS: Record<string, OrderDemoOverlay> = {};
-const DEFAULT_PACKAGES: UIPackage[] = [];
 
 export interface PhotoEvidenceOptions {
   label: string;
@@ -116,11 +124,10 @@ interface AppContextValue {
   fulfillments: UIFulfillment[];
   alerts: AlertItem[];
   inventoryLogs: InventoryLog[];
+  tenantSettings: TenantSettings | null;
   outbox: UIOutboxMutation[];
   isOnline: boolean;
   networkConnected: boolean;
-  simulatedOffline: boolean;
-  toggleOnline: () => void;
   isSyncing: boolean;
   syncOutboxNow: () => Promise<void>;
   retryOutboxItem: (clientMutationId: string) => Promise<void>;
@@ -144,6 +151,11 @@ interface AppContextValue {
     damages?: CloseOrderDamageInput[],
     notes?: string
   ) => Promise<void>;
+  updateOrderLocation: (
+    orderId: string,
+    patch: UpdateOrderLocationRequest
+  ) => Promise<UIOrder>;
+  sendOrderConfirmation: (orderId: string) => Promise<SendOrderConfirmationResponse>;
   anonymizeCustomer: (customerId: string) => Promise<void>;
   getEvidenceDownloadUrl: (fileKey: string) => Promise<string>;
   resolveEscalation: (orderId: string) => void;
@@ -156,6 +168,12 @@ interface AppContextValue {
   addProduct: (input: Omit<UIProduct, 'id'> & Partial<CreateProductRequest>) => Promise<void>;
   createCatalogProduct: (input: CreateProductRequest) => Promise<void>;
   updateCatalogProduct: (id: string, patch: UpdateProductRequest) => Promise<void>;
+  refreshPackages: (filters?: {
+    search?: string;
+    includeInactive?: boolean;
+  }) => Promise<void>;
+  createCatalogPackage: (input: CreatePackageRequest) => Promise<void>;
+  updateCatalogPackage: (id: string, patch: UpdatePackageRequest) => Promise<void>;
   adjustInventory: (input: InventoryAdjustRequest) => Promise<void>;
   adjustProductStock: (
     productId: string,
@@ -165,6 +183,7 @@ interface AppContextValue {
   createShippingZone: (input: CreateShippingZoneRequest) => Promise<void>;
   createVehicle: (input: CreateVehicleRequest) => Promise<void>;
   toggleVehicleStatus: (vehicleId: string) => void;
+  updateTenantSettings: (patch: UpdateTenantSettingsRequest) => Promise<TenantSettings>;
   // Employee Field Flows
   toggleChecklistItem: (
     fulfillmentId: string,
@@ -200,6 +219,7 @@ interface AppContextValue {
       mimeType?: SupportedImageMimeType;
     }
   ) => Promise<void>;
+  removeDamageReport: (fulfillmentId: string, reportId: string) => void;
   finishPickupReport: (fulfillmentId: string) => Promise<void>;
 }
 
@@ -217,11 +237,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [apiUsers, setApiUsers] = useState<ApiUser[]>([]);
   const [apiProducts, setApiProducts] = useState<ApiProduct[]>([]);
+  const [apiPackages, setApiPackages] = useState<ApiPackage[]>([]);
   const [apiZones, setApiZones] = useState<ApiShippingZone[]>([]);
   const [apiVehicles, setApiVehicles] = useState<ApiVehicle[]>([]);
   const [apiOrders, setApiOrders] = useState<ApiOrder[]>([]);
   const [rawLogs, setRawLogs] = useState<ApiInventoryLog[]>([]);
-  const [packages] = useState<UIPackage[]>(DEFAULT_PACKAGES);
+  const [tenantSettings, setTenantSettings] = useState<TenantSettings | null>(null);
 
   const [persistedOutbox, setPersistedOutbox] = useState<PersistedOutboxItem[]>([]);
   const [vehicleStatusOverrides, setVehicleStatusOverrides] = useState<
@@ -238,11 +259,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [readAlertIds, setReadAlertIds] = useState<Set<string>>(() => new Set());
 
   const [networkConnected, setNetworkConnected] = useState(true);
-  const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const syncLockRef = useRef(false);
 
-  const isOnline = networkConnected && !simulatedOffline;
+  const isOnline = networkConnected;
 
   const syncMetadata = useCallback(() => {
     setApiMode(apiClient.getEffectiveMode());
@@ -277,19 +297,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsLoadingData(true);
       try {
         const isAdmin = activeUser.role === 'admin' || activeUser.role === 'superadmin';
-        const [productsRes, zonesRes, vehiclesRes, ordersRes, usersRes] = await Promise.all([
-          catalogApi.listProducts({ includeInactive: isAdmin }),
-          catalogApi.listShippingZones(),
-          catalogApi.listVehicles(),
-          ordersApi.list(),
-          isAdmin ? usersApi.list().catch(() => [activeUser]) : Promise.resolve([activeUser]),
-        ]);
+        const [productsRes, packagesRes, zonesRes, vehiclesRes, ordersRes, usersRes, settingsRes] =
+          await Promise.all([
+            catalogApi.listProducts({ includeInactive: isAdmin }),
+            catalogApi.listPackages({ includeInactive: isAdmin }).catch(() => []),
+            catalogApi.listShippingZones(),
+            catalogApi.listVehicles(),
+            ordersApi.list(),
+            isAdmin ? usersApi.list().catch(() => [activeUser]) : Promise.resolve([activeUser]),
+            isAdmin ? tenantApi.getSettings().catch(() => null) : Promise.resolve(null),
+          ]);
 
         setApiProducts(productsRes);
+        setApiPackages(packagesRes);
         setApiZones(zonesRes);
         setApiVehicles(vehiclesRes);
         setApiOrders(ordersRes);
         setApiUsers(usersRes);
+        setTenantSettings(
+          settingsRes ??
+            (activeUser.tenant
+              ? {
+                  defaultShippingFee: activeUser.tenant.defaultShippingFee ?? '0.00',
+                  defaultManeuverFee: activeUser.tenant.defaultManeuverFee ?? '0.00',
+                  defaultNightDeliveryFee: activeUser.tenant.defaultNightDeliveryFee ?? '0.00',
+                  preReserveHours: 2,
+                  currency: 'MXN',
+                  originAddress: null,
+                }
+              : null)
+        );
 
         if (apiClient.getEffectiveMode() === 'mock') {
           const mockLogs = await apiClient.getMockInventoryLogs();
@@ -469,14 +506,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setCurrentApiUser(null);
     setApiOrders([]);
     setApiProducts([]);
+    setApiPackages([]);
     setApiZones([]);
     setApiVehicles([]);
     setApiUsers([]);
+    setTenantSettings(null);
     setAuthNotice(null);
-  }, []);
-
-  const toggleOnline = useCallback(() => {
-    setSimulatedOffline((prev) => !prev);
   }, []);
 
   const retryOutboxItem = useCallback(
@@ -517,6 +552,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const users = useMemo(() => apiUsers.map(mapApiUser), [apiUsers]);
   const products = useMemo(() => apiProducts.map(mapApiProduct), [apiProducts]);
+  const packages = useMemo(() => apiPackages.map(mapApiPackage), [apiPackages]);
   const shippingZones = useMemo(() => apiZones.map(mapApiShippingZone), [apiZones]);
   const vehicles = useMemo(
     () => apiVehicles.map((v) => mapApiVehicle(v, apiOrders, vehicleStatusOverrides)),
@@ -694,6 +730,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [mergeApiOrder, orders, refreshAllData]
   );
 
+  const updateOrderLocation = useCallback(
+    async (orderId: string, patch: UpdateOrderLocationRequest): Promise<UIOrder> => {
+      const updated = await ordersApi.updateLocation(orderId, patch);
+      mergeApiOrder(updated);
+      return mapApiOrder(updated, apiZones, damageDraftsByOrder, overlaysByFolio);
+    },
+    [apiZones, damageDraftsByOrder, mergeApiOrder, overlaysByFolio]
+  );
+
+  const sendOrderConfirmation = useCallback(
+    async (orderId: string): Promise<SendOrderConfirmationResponse> => {
+      return ordersApi.sendConfirmation(orderId);
+    },
+    []
+  );
+
   const anonymizeCustomer = useCallback(
     async (customerId: string) => {
       const updatedCustomer = await customersApi.anonymize(customerId);
@@ -772,6 +824,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setApiProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
   }, []);
 
+  const refreshPackages = useCallback(
+    async (filters?: { search?: string; includeInactive?: boolean }) => {
+      const res = await catalogApi.listPackages(filters);
+      setApiPackages(res);
+    },
+    []
+  );
+
+  const createCatalogPackage = useCallback(async (input: CreatePackageRequest) => {
+    const created = await catalogApi.createPackage(input);
+    setApiPackages((prev) => [created, ...prev]);
+  }, []);
+
+  const updateCatalogPackage = useCallback(async (id: string, patch: UpdatePackageRequest) => {
+    const updated = await catalogApi.updatePackage(id, patch);
+    setApiPackages((prev) => prev.map((pkg) => (pkg.id === id ? updated : pkg)));
+  }, []);
+
   const adjustInventory = useCallback(async (input: InventoryAdjustRequest) => {
     const res = await inventoryApi.adjust(input);
     setApiProducts((prev) => prev.map((p) => (p.id === res.product.id ? res.product : p)));
@@ -822,6 +892,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return { ...prev, [vehicleId]: next };
     });
   }, []);
+
+  const updateTenantSettings = useCallback(
+    async (patch: UpdateTenantSettingsRequest): Promise<TenantSettings> => {
+      const updated = await tenantApi.updateSettings(patch);
+      setTenantSettings(updated);
+      return updated;
+    },
+    []
+  );
 
   // Helper to apply optimistic transition locally & persist FIFO SQLite mutation
   const queueOrderTransition = useCallback(
@@ -967,6 +1046,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const targetItem = route?.pickupChecklist.find((i) => i.id === itemId);
       if (!targetItem) return;
 
+      const clamped = Math.max(0, Math.min(targetItem.expectedQty, qty));
+
       setChecklistOverrides((prev) => {
         const cur = prev[fulfillmentId] ?? {};
         return {
@@ -975,7 +1056,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ...cur,
             pickupQty: {
               ...(cur.pickupQty ?? {}),
-              [targetItem.productId]: Math.max(0, qty),
+              [targetItem.productId]: clamped,
             },
           },
         };
@@ -1165,12 +1246,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const route = fulfillments.find((f) => f.id === fulfillmentId);
       if (!route) return;
 
+      const expectedQty =
+        route.pickupChecklist.find((i) => i.productId === report.productId)?.expectedQty ??
+        report.quantity;
+      const safeQty = Math.max(1, Math.min(expectedQty, report.quantity));
+
       const draft: DamageReportItem = {
-        id: `dr-${Date.now()}`,
+        id: `dr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         productId: report.productId,
         productName: report.productName,
         kind: report.kind,
-        quantity: report.quantity,
+        quantity: safeQty,
         notes: report.notes,
         hasPhoto: report.hasPhoto,
       };
@@ -1180,18 +1266,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         [route.orderId]: [draft, ...(prev[route.orderId] ?? [])],
       }));
 
-      await addPhotoEvidence(fulfillmentId, 'damage', {
-        label: `Incidencia: ${report.quantity} ${report.productName}`,
-        notes: report.notes,
-        localPhotoUri: report.localPhotoUri,
-        mimeType: report.mimeType,
-        productId: report.productId,
-        itemName: report.productName,
-        quantityAffected: report.quantity,
-        damageType: report.kind === 'damaged' ? 'broken' : 'lost',
-      });
+      // Solo subir evidencia fotográfica cuando el usuario adjuntó una foto real
+      if (report.localPhotoUri) {
+        await addPhotoEvidence(fulfillmentId, 'damage', {
+          label: `Incidencia: ${safeQty} ${report.productName}`,
+          notes: report.notes,
+          localPhotoUri: report.localPhotoUri,
+          mimeType: report.mimeType,
+          productId: report.productId,
+          itemName: report.productName,
+          quantityAffected: safeQty,
+          damageType: report.kind === 'damaged' ? 'broken' : 'lost',
+        });
+      }
     },
     [addPhotoEvidence, fulfillments]
+  );
+
+  const removeDamageReport = useCallback(
+    (fulfillmentId: string, reportId: string) => {
+      const route = fulfillments.find((f) => f.id === fulfillmentId);
+      if (!route) return;
+
+      setDamageDraftsByOrder((prev) => {
+        const current = prev[route.orderId] ?? [];
+        return {
+          ...prev,
+          [route.orderId]: current.filter((d) => d.id !== reportId),
+        };
+      });
+
+      if (reportId.startsWith('dr-ev-')) {
+        const evId = reportId.slice('dr-ev-'.length);
+        setApiOrders((prev) =>
+          prev.map((o) =>
+            o.id === route.orderId
+              ? { ...o, evidences: (o.evidences ?? []).filter((e) => e.id !== evId) }
+              : o
+          )
+        );
+      }
+    },
+    [fulfillments]
   );
 
   const finishPickupReport = useCallback(
@@ -1265,11 +1381,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     fulfillments,
     alerts,
     inventoryLogs,
+    tenantSettings,
     outbox,
     isOnline,
     networkConnected,
-    simulatedOffline,
-    toggleOnline,
     isSyncing,
     syncOutboxNow,
     retryOutboxItem,
@@ -1283,6 +1398,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     resolveModification,
     assignOrderLogistics,
     closeOrder,
+    updateOrderLocation,
+    sendOrderConfirmation,
     anonymizeCustomer,
     getEvidenceDownloadUrl,
     resolveEscalation,
@@ -1291,11 +1408,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addProduct,
     createCatalogProduct,
     updateCatalogProduct,
+    refreshPackages,
+    createCatalogPackage,
+    updateCatalogPackage,
     adjustInventory,
     adjustProductStock,
     createShippingZone,
     createVehicle,
     toggleVehicleStatus,
+    updateTenantSettings,
     toggleChecklistItem,
     updateChecklistQty,
     startLoading,
@@ -1306,6 +1427,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     captureSignature,
     finishDelivery,
     addDamageReport,
+    removeDamageReport,
     finishPickupReport,
   };
 

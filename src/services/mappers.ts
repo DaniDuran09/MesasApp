@@ -12,11 +12,14 @@ import {
   ApiInventoryLog,
   ApiOrder,
   ApiOrderEvidence,
+  ApiPackage,
   ApiProduct,
   ApiShippingZone,
   ApiUser,
   ApiVehicle,
   EvidenceType,
+  LocationSource,
+  OrderPackageSnapshot,
   UserRole,
   toMoneyNumber,
 } from '../types/api';
@@ -58,12 +61,27 @@ export interface UIProduct {
   active: boolean;
 }
 
+export interface UIPackageComponent {
+  id?: string;
+  productId: string;
+  productName: string;
+  qty: number;
+  sku?: string | null;
+  category?: string;
+  dailyPrice?: number;
+  totalQty?: number;
+  active?: boolean;
+}
+
 export interface UIPackage {
   id: string;
   name: string;
   description: string;
   bundlePrice: number;
-  components: { productId: string; productName: string; qty: number }[];
+  active: boolean;
+  components: UIPackageComponent[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface UIShippingZone {
@@ -133,7 +151,12 @@ export interface UIOrder {
   zoneName: string;
   lat: number;
   lng: number;
+  mapsUrl?: string | null;
+  locationConfirmed: boolean;
+  locationConfirmedAt?: string | null;
+  locationSource: LocationSource;
   items: UIOrderItem[];
+  packagesSnapshot: OrderPackageSnapshot[];
   shippingFee: number;
   surcharges: number;
   surchargeNotes?: string;
@@ -174,6 +197,7 @@ export interface UIFulfillment {
   zoneName: string;
   lat: number;
   lng: number;
+  mapsUrl?: string | null;
   taskType: 'delivery' | 'pickup';
   status: Fulfillment['status'];
   vehicleId: string;
@@ -244,6 +268,29 @@ export function mapApiProduct(api: ApiProduct): UIProduct {
     description: api.description,
     extraDayRate: extraRate,
     active: api.active,
+  };
+}
+
+export function mapApiPackage(api: ApiPackage): UIPackage {
+  return {
+    id: api.id,
+    name: api.name,
+    description: api.description ?? '',
+    bundlePrice: toMoneyNumber(api.dailyPrice),
+    active: api.active,
+    createdAt: api.createdAt,
+    updatedAt: api.updatedAt,
+    components: (api.items ?? []).map((item) => ({
+      id: item.id,
+      productId: item.productId,
+      productName: item.product?.name ?? `Producto ${item.productId.slice(0, 6)}`,
+      qty: item.quantity,
+      sku: item.product?.sku ?? null,
+      category: item.product?.category,
+      dailyPrice: item.product ? toMoneyNumber(item.product.dailyPrice) : undefined,
+      totalQty: item.product?.totalQty,
+      active: item.product?.active,
+    })),
   };
 }
 
@@ -398,11 +445,12 @@ export function mapApiOrder(
           : api.items.find((i) => i.product?.name === itemName)?.productId ??
             api.items[0]?.productId ??
             'prod-1';
+      const kind: DamageReportItem['kind'] = meta.damageType === 'lost' ? 'missing' : 'damaged';
       return {
         id: `dr-ev-${ev.id}`,
         productId,
         productName: itemName,
-        kind: meta.damageType === 'lost' ? 'missing' : 'damaged',
+        kind,
         quantity: typeof meta.quantityAffected === 'number' ? meta.quantityAffected : 1,
         notes:
           typeof meta.notes === 'string'
@@ -410,7 +458,18 @@ export function mapApiOrder(
             : 'Incidencia documentada con evidencia fotográfica.',
         hasPhoto: true,
       };
-    });
+    })
+    // Evitar duplicados cuando la misma incidencia ya está en damageDraftsByOrder
+    .filter(
+      (sd) =>
+        !extraDamages.some(
+          (ed) =>
+            ed.productId === sd.productId &&
+            ed.kind === sd.kind &&
+            ed.quantity === sd.quantity &&
+            ed.notes === sd.notes
+        )
+    );
 
   const combinedDamages = [...extraDamages, ...seededDamages];
 
@@ -436,7 +495,12 @@ export function mapApiOrder(
     zoneName: guessZoneName(api.eventAddress, zones),
     lat: api.lat ?? 20.6767,
     lng: api.lng ?? -103.3475,
+    mapsUrl: api.mapsUrl ?? null,
+    locationConfirmed: Boolean(api.locationConfirmed),
+    locationConfirmedAt: api.locationConfirmedAt ?? null,
+    locationSource: api.locationSource ?? 'text_only',
     items: mappedItems,
+    packagesSnapshot: api.packagesSnapshot ?? [],
     shippingFee: toMoneyNumber(api.shippingFee),
     surcharges: toMoneyNumber(api.maneuverFee),
     surchargeNotes: api.deliveryNotes ?? undefined,
@@ -521,7 +585,9 @@ export function mapFulfillmentsFromOrders(
             : apiOrder.status === 'delivered'
               ? 'delivered'
               : apiOrder.status === 'in_pickup'
-                ? 'in_pickup'
+                ? primary?.checklistStatus === 'completed'
+                  ? 'completed'
+                  : 'in_pickup'
                 : 'completed';
 
     const loadingChecklist: UIChecklistItem[] = uiOrder.items.map((item) => ({
@@ -582,6 +648,7 @@ export function mapFulfillmentsFromOrders(
       zoneName: uiOrder.zoneName,
       lat: uiOrder.lat,
       lng: uiOrder.lng,
+      mapsUrl: uiOrder.mapsUrl ?? null,
       taskType,
       status,
       vehicleId: primary?.vehicleId ?? 'veh-1',

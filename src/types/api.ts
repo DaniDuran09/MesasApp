@@ -17,6 +17,26 @@ export type FulfillmentType = 'delivery' | 'pickup';
 export type ChecklistStatus = 'pending' | 'in_progress' | 'completed';
 export type EvidenceType = 'delivery' | 'pickup' | 'damage';
 export type InventoryLogType = 'broken' | 'lost' | 'restocked' | 'repaired';
+export type LocationSource = 'text_only' | 'pin_manual' | 'maps_link' | 'whatsapp_location';
+
+export interface OrderPackageItemSnapshot {
+  productId: string;
+  productName: string;
+  quantityPerPackage: number;
+  totalQuantity: number;
+  availableQty: number;
+  isAvailable: boolean;
+}
+
+export interface OrderPackageSnapshot {
+  packageId: string;
+  packageName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  isAvailable: boolean;
+  items: OrderPackageItemSnapshot[];
+}
 
 export type DecimalString = string;
 
@@ -41,6 +61,26 @@ export interface ApiTenant {
   slug: string;
   officialPhone?: string | null;
   subscriptionStatus?: string | null;
+  defaultShippingFee?: DecimalString;
+  defaultManeuverFee?: DecimalString;
+  defaultNightDeliveryFee?: DecimalString;
+}
+
+export interface TenantSettings {
+  defaultShippingFee: DecimalString;
+  defaultManeuverFee: DecimalString;
+  defaultNightDeliveryFee: DecimalString;
+  preReserveHours: number;
+  currency: string;
+  originAddress: string | null;
+}
+
+export interface UpdateTenantSettingsRequest {
+  defaultShippingFee?: number;
+  defaultManeuverFee?: number;
+  defaultNightDeliveryFee?: number;
+  preReserveHours?: number;
+  originAddress?: string | null;
 }
 
 export interface ApiUser {
@@ -136,6 +176,57 @@ export interface UpdateProductRequest {
   extraDayRate?: number | null;
   bufferHours?: number;
   active?: boolean;
+}
+
+export interface ApiPackageProductSummary {
+  id: string;
+  sku: string | null;
+  name: string;
+  category: string;
+  dailyPrice: DecimalString;
+  totalQty: number;
+  active: boolean;
+}
+
+export interface ApiPackageItem {
+  id: string;
+  tenantId: string;
+  packageId: string;
+  productId: string;
+  quantity: number;
+  product?: ApiPackageProductSummary;
+}
+
+export interface ApiPackage {
+  id: string;
+  tenantId: string;
+  name: string;
+  description: string | null;
+  dailyPrice: DecimalString;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  items: ApiPackageItem[];
+}
+
+export interface PackageItemInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface CreatePackageRequest {
+  name: string;
+  description?: string;
+  dailyPrice: number;
+  items: PackageItemInput[];
+}
+
+export interface UpdatePackageRequest {
+  name?: string;
+  description?: string | null;
+  dailyPrice?: number;
+  active?: boolean;
+  items?: PackageItemInput[];
 }
 
 export interface ApiShippingZone {
@@ -260,6 +351,10 @@ export interface ApiOrder {
   eventAddress: string;
   lat?: number | null;
   lng?: number | null;
+  mapsUrl?: string | null;
+  locationConfirmed?: boolean;
+  locationConfirmedAt?: string | null;
+  locationSource?: LocationSource;
   deliveryNotes?: string | null;
   subtotalAmount: DecimalString;
   shippingFee: DecimalString;
@@ -269,6 +364,7 @@ export interface ApiOrder {
   expiresAt?: string | null;
   customer?: ApiCustomer | null;
   items: ApiOrderItem[];
+  packagesSnapshot?: OrderPackageSnapshot[] | null;
   fulfillments?: ApiFulfillment[];
   evidences?: ApiOrderEvidence[];
   createdAt?: string;
@@ -280,8 +376,14 @@ export interface QuoteItemInput {
   quantity: number;
 }
 
+export interface QuotePackageInput {
+  packageId: string;
+  quantity: number;
+}
+
 export interface QuoteRequest {
-  items: QuoteItemInput[];
+  items?: QuoteItemInput[];
+  packages?: QuotePackageInput[];
   eventStart: string;
   eventEnd: string;
   postalCode?: string;
@@ -289,6 +391,8 @@ export interface QuoteRequest {
   extraKm?: number;
   hasComplexManeuver?: boolean;
   nightDelivery?: boolean;
+  shippingFeeOverride?: number;
+  maneuverFeeOverride?: number;
 }
 
 export interface QuoteItemBreakdown {
@@ -319,26 +423,49 @@ export interface QuoteResponse {
   maneuverFee: number;
   totalAmount: number;
   items: QuoteItemBreakdown[];
+  packages?: OrderPackageSnapshot[];
   shortages?: StockShortageDetail[];
 }
 
 export interface PreReserveRequest {
   waId: string;
   customerName: string;
-  items: QuoteItemInput[];
+  items?: QuoteItemInput[];
+  packages?: QuotePackageInput[];
   eventStart: string;
   eventEnd: string;
   eventAddress: string;
   lat?: number;
   lng?: number;
+  mapsUrl?: string;
+  locationSource?: LocationSource;
   deliveryNotes?: string;
   postalCode?: string;
   neighborhood?: string;
   extraKm?: number;
   hasComplexManeuver?: boolean;
   nightDelivery?: boolean;
+  shippingFeeOverride?: number;
+  maneuverFeeOverride?: number;
   quoteId?: string;
   idempotencyKey: string;
+}
+
+export interface UpdateOrderLocationRequest {
+  eventAddress?: string;
+  lat?: number | null;
+  lng?: number | null;
+  mapsUrl?: string | null;
+  deliveryNotes?: string | null;
+  locationConfirmed?: boolean;
+  locationSource?: LocationSource;
+}
+
+export interface SendOrderConfirmationResponse {
+  sent: boolean;
+  channel: 'whatsapp';
+  mode: 'mock' | 'live';
+  messagePreview: string;
 }
 
 export interface AssignOrderRequest {
@@ -397,6 +524,8 @@ export interface DownloadUrlResponse {
 
 export type ApiErrorCode =
   | 'VALIDATION_ERROR'
+  | 'DUPLICATE_PACKAGE_ITEM'
+  | 'PACKAGE_INACTIVE'
   | 'INVALID_DATE_RANGE'
   | 'INVALID_MIME_TYPE'
   | 'EMPTY_ITEMS'
@@ -407,6 +536,7 @@ export type ApiErrorCode =
   | 'INVALID_SIGNATURE'
   | 'ORDER_NOT_FOUND'
   | 'PRODUCT_NOT_FOUND'
+  | 'PACKAGE_NOT_FOUND'
   | 'FULFILLMENT_NOT_FOUND'
   | 'CUSTOMER_NOT_FOUND'
   | 'INSUFFICIENT_STOCK'
