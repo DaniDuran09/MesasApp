@@ -43,7 +43,7 @@ const NAV_SLOTS: NavSlot[] = [
 
 export function FloatingTabBar({ state, emitter, navigateToTab, insets }: ExpoTabBarProps) {
   const router = useRouter();
-  const { alerts, orders, products } = useApp();
+  const { alerts, orders, products, packages } = useApp();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -72,6 +72,16 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: ExpoTa
       )
       .slice(0, 4);
   }, [products, query]);
+
+  const matchingPackages = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return packages
+      .filter((pkg) =>
+        `${pkg.name} ${pkg.description}`.toLowerCase().includes(q)
+      )
+      .slice(0, 3);
+  }, [packages, query]);
 
   return (
     <>
@@ -233,7 +243,11 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: ExpoTa
                   key={prod.id}
                   onPress={() => {
                     setSearchOpen(false);
-                    navigation.navigate('inventory');
+                    setQuery('');
+                    router.push({
+                      pathname: '/admin/inventory',
+                      params: { productId: prod.id, q: prod.name },
+                    });
                   }}
                   style={({ pressed }) => [styles.resultRow, pressed && { opacity: 0.78 }]}
                 >
@@ -243,6 +257,40 @@ export function FloatingTabBar({ state, emitter, navigateToTab, insets }: ExpoTa
                     </Text>
                     <Text style={styles.resultMeta}>
                       {prod.category} · {formatMXN(prod.dailyPrice)}/día
+                    </Text>
+                  </View>
+                  <Icon name="chevronRight" size={16} color={Colors.textSecondary} />
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
+
+        {matchingPackages.length > 0 ? (
+          <>
+            <Text style={[styles.modalSection, { marginTop: Spacing.sm }]}>
+              Paquetes ({matchingPackages.length})
+            </Text>
+            <View style={styles.resultList}>
+              {matchingPackages.map((pkg) => (
+                <Pressable
+                  key={pkg.id}
+                  onPress={() => {
+                    setSearchOpen(false);
+                    setQuery('');
+                    router.push({
+                      pathname: '/admin/inventory',
+                      params: { tab: 'packages', packageId: pkg.id, q: pkg.name },
+                    });
+                  }}
+                  style={({ pressed }) => [styles.resultRow, pressed && { opacity: 0.78 }]}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.resultName} numberOfLines={1}>
+                      {pkg.name}
+                    </Text>
+                    <Text style={styles.resultMeta}>
+                      Paquete · {formatMXN(pkg.bundlePrice)}/24h
                     </Text>
                   </View>
                   <Icon name="chevronRight" size={16} color={Colors.textSecondary} />

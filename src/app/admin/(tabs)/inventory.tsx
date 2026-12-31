@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -19,10 +20,10 @@ import { WarmInput } from '@/components/WarmInput';
 import { WarmSwitch } from '@/components/WarmSwitch';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
-import type { UIProduct } from '@/services/mappers';
+import type { UIPackage, UIProduct } from '@/services/mappers';
 import { captureAndCompressPhoto, uploadToPresignedUrl } from '@/services/mediaService';
 import { storageApi } from '@/services/endpoints';
-import { ApiClientError, type InventoryLogType } from '@/types/api';
+import { ApiClientError, type InventoryLogType, type PackageItemInput } from '@/types/api';
 
 type SectionTab = 'products' | 'packages' | 'logs';
 
@@ -71,6 +72,14 @@ const ADJUST_TYPES: {
 ];
 
 export default function AdminInventoryScreen() {
+  const router = useRouter();
+  const { productId: paramProductId, packageId: paramPackageId, q: paramQuery, tab: paramTab } =
+    useLocalSearchParams<{
+      productId?: string;
+      packageId?: string;
+      q?: string;
+      tab?: string;
+    }>();
   const {
     products,
     packages,
@@ -79,6 +88,9 @@ export default function AdminInventoryScreen() {
     refreshProducts,
     createCatalogProduct,
     updateCatalogProduct,
+    refreshPackages,
+    createCatalogPackage,
+    updateCatalogPackage,
     adjustInventory,
   } = useApp();
 
@@ -86,6 +98,19 @@ export default function AdminInventoryScreen() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [includeInactive, setIncludeInactive] = useState(true);
+
+  const [pkgSearch, setPkgSearch] = useState('');
+  const [pkgIncludeInactive, setPkgIncludeInactive] = useState(true);
+  const [togglingPkgId, setTogglingPkgId] = useState<string | null>(null);
+  const [pkgModalOpen, setPkgModalOpen] = useState(false);
+  const [editingPackage, setEditingPackage] = useState<UIPackage | null>(null);
+  const [pkgName, setPkgName] = useState('');
+  const [pkgDesc, setPkgDesc] = useState('');
+  const [pkgPrice, setPkgPrice] = useState('');
+  const [pkgActive, setPkgActive] = useState(true);
+  const [pkgItems, setPkgItems] = useState<PackageItemInput[]>([]);
+  const [savingPkg, setSavingPkg] = useState(false);
+  const [pkgError, setPkgError] = useState<string | null>(null);
 
   const [adjustProduct, setAdjustProduct] = useState<UIProduct | null>(null);
   const [adjustType, setAdjustType] = useState<InventoryLogType>('broken');
@@ -122,6 +147,156 @@ export default function AdminInventoryScreen() {
       .toLowerCase()
       .includes(q);
   });
+
+  const activeProducts = products.filter((p) => p.active);
+
+  const filteredPackages = packages.filter((pkg) => {
+    if (!pkgIncludeInactive && !pkg.active) return false;
+    const q = pkgSearch.trim().toLowerCase();
+    if (!q) return true;
+    const itemsText = pkg.components.map((c) => c.productName).join(' ');
+    return `${pkg.name} ${pkg.description} ${itemsText}`.toLowerCase().includes(q);
+  });
+
+  const handleApplyPackageFilter = async (nextSearch: string, nextInactive: boolean) => {
+    setPkgSearch(nextSearch);
+    setPkgIncludeInactive(nextInactive);
+    try {
+      await refreshPackages({
+        search: nextSearch.trim() || undefined,
+        includeInactive: nextInactive,
+      });
+    } catch {
+      // Keep local filter even if live query fails
+    }
+  };
+
+  const openCreatePackageModal = () => {
+    setEditingPackage(null);
+    setPkgName('');
+    setPkgDesc('');
+    setPkgPrice('');
+    setPkgActive(true);
+    setPkgItems([]);
+    setPkgError(null);
+    setPkgModalOpen(true);
+  };
+
+  const openEditPackageModal = (pkg: UIPackage) => {
+    setEditingPackage(pkg);
+    setPkgName(pkg.name);
+    setPkgDesc(pkg.description);
+    setPkgPrice(String(pkg.bundlePrice));
+    setPkgActive(pkg.active);
+    setPkgItems(
+      pkg.components.map((c) => ({
+        productId: c.productId,
+        quantity: c.qty,
+      }))
+    );
+    setPkgError(null);
+    setPkgModalOpen(true);
+  };
+
+  const handleAddProductToPackage = (productId: string) => {
+    setPkgItems((prev) => {
+      if (prev.some((it) => it.productId === productId)) return prev;
+      return [...prev, { productId, quantity: 1 }];
+    });
+    setPkgError(null);
+  };
+
+  const handleUpdatePackageItemQty = (productId: string, nextQty: number) => {
+    if (nextQty <= 0) {
+      setPkgItems((prev) => prev.filter((it) => it.productId !== productId));
+      return;
+    }
+    setPkgItems((prev) =>
+      prev.map((it) => (it.productId === productId ? { ...it, quantity: nextQty } : it))
+    );
+  };
+
+  const handleRemovePackageItem = (productId: string) => {
+    setPkgItems((prev) => prev.filter((it) => it.productId !== productId));
+  };
+
+  const handleSavePackage = async () => {
+    const trimmedName = pkgName.trim();
+    const parsedPrice = Number.parseFloat(pkgPrice);
+    if (!trimmedName) {
+      setPkgError('El nombre del paquete es obligatorio.');
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      setPkgError('Ingresa un precio por 24h mayor a 0.');
+      return;
+    }
+    if (pkgItems.length === 0) {
+      setPkgError('Agrega al menos un producto activo al paquete.');
+      return;
+    }
+    const uniqueIds = new Set(pkgItems.map((it) => it.productId));
+    if (uniqueIds.size !== pkgItems.length) {
+      setPkgError('No puedes repetir el mismo producto dentro del paquete.');
+      return;
+    }
+
+    setSavingPkg(true);
+    setPkgError(null);
+    try {
+      if (editingPackage) {
+        await updateCatalogPackage(editingPackage.id, {
+          name: trimmedName,
+          description: pkgDesc.trim() || null,
+          dailyPrice: parsedPrice,
+          active: pkgActive,
+          items: pkgItems,
+        });
+      } else {
+        await createCatalogPackage({
+          name: trimmedName,
+          description: pkgDesc.trim() || undefined,
+          dailyPrice: parsedPrice,
+          items: pkgItems,
+        });
+      }
+      setPkgModalOpen(false);
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (err.code === 'DUPLICATE_PACKAGE_ITEM') {
+          setPkgError('Hay productos repetidos en el paquete. Elimina los duplicados.');
+        } else if (err.code === 'PACKAGE_NOT_FOUND') {
+          setPkgError('El paquete ya no existe. Actualiza la lista.');
+        } else {
+          setPkgError(err.message);
+        }
+      } else {
+        setPkgError('No se pudo guardar el paquete.');
+      }
+    } finally {
+      setSavingPkg(false);
+    }
+  };
+
+  const handleTogglePackageActive = async (pkg: UIPackage) => {
+    setTogglingPkgId(pkg.id);
+    try {
+      await updateCatalogPackage(pkg.id, { active: !pkg.active });
+    } catch {
+      // Ignore transient error; user can retry
+    } finally {
+      setTogglingPkgId(null);
+    }
+  };
+
+  const availableProductsForPackage = activeProducts.filter(
+    (p) => !pkgItems.some((it) => it.productId === p.id)
+  );
+
+  const packageItemsRetailTotal = pkgItems.reduce((sum, it) => {
+    const prod = products.find((p) => p.id === it.productId);
+    return sum + (prod ? prod.dailyPrice * it.quantity : 0);
+  }, 0);
 
   const handleApplyServerFilter = async (nextCategory: string, nextInactive: boolean) => {
     setSelectedCategory(nextCategory);
@@ -172,6 +347,56 @@ export default function AdminInventoryScreen() {
     setProductError(null);
     setProductModalOpen(true);
   };
+
+  // Handle deep-link / Quick Search selection from FloatingTabBar
+  useEffect(() => {
+    if (!paramProductId && !paramPackageId && !paramQuery && !paramTab) return;
+
+    const timer = setTimeout(() => {
+      if (paramTab === 'packages' || paramPackageId) {
+        setTab('packages');
+        if (paramQuery) setPkgSearch(paramQuery);
+        setPkgIncludeInactive(true);
+        if (paramPackageId) {
+          const foundPkg = packages.find((p) => p.id === paramPackageId);
+          if (foundPkg) {
+            setEditingPackage(foundPkg);
+            setPkgName(foundPkg.name);
+            setPkgDesc(foundPkg.description);
+            setPkgPrice(String(foundPkg.bundlePrice));
+            setPkgActive(foundPkg.active);
+            setPkgItems(
+              foundPkg.components.map((c) => ({ productId: c.productId, quantity: c.qty }))
+            );
+            setPkgError(null);
+            setPkgModalOpen(true);
+          }
+        }
+      } else if (paramProductId || paramQuery) {
+        setTab('products');
+        setSelectedCategory('Todos');
+        setIncludeInactive(true);
+        if (paramQuery) setSearch(paramQuery);
+        if (paramProductId) {
+          const foundProd = products.find((p) => p.id === paramProductId);
+          if (foundProd) {
+            openEditModal(foundProd);
+          }
+        }
+      }
+
+      router.setParams({
+        productId: undefined,
+        packageId: undefined,
+        q: undefined,
+        tab: undefined,
+      });
+    }, 0);
+
+    return () => clearTimeout(timer);
+    // Only react when incoming route search params change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramProductId, paramPackageId, paramQuery, paramTab]);
 
   const handleSaveProduct = async () => {
     if (!formName.trim()) {
@@ -295,12 +520,12 @@ export default function AdminInventoryScreen() {
               <Text style={styles.subtitle}>Disponibilidad en vivo, paquetes y mermas</Text>
             </View>
             <Button
-              label="Nuevo"
+              label={tab === 'packages' ? 'Nuevo paquete' : 'Nuevo'}
               icon="plus"
               variant="brand"
               pill
               size="sm"
-              onPress={openCreateModal}
+              onPress={tab === 'packages' ? openCreatePackageModal : openCreateModal}
             />
           </View>
 
@@ -515,39 +740,160 @@ export default function AdminInventoryScreen() {
           {/* Tab 2: Packages */}
           {tab === 'packages' ? (
             <View style={styles.list}>
-              {packages.map((pkg) => (
-                <Card key={pkg.id} elevated>
-                  <View style={styles.cardTop}>
-                    <View style={{ flex: 1 }}>
-                      <Badge
-                        label="PAQUETE PROMOCIONAL"
-                        bg={Colors.primarySoft}
-                        text={Colors.lilac}
-                        border={Colors.primaryBorder}
-                        style={{ marginBottom: 6 }}
-                      />
-                      <Text style={styles.productName}>{pkg.name}</Text>
-                      <Text style={styles.productMeta}>{pkg.description}</Text>
-                    </View>
-                    <View style={styles.priceBadge}>
-                      <Text style={[styles.priceText, { color: Colors.mint }]}>
-                        {formatMXN(pkg.bundlePrice)}
-                      </Text>
-                      <Text style={styles.priceSub}>paquete</Text>
-                    </View>
-                  </View>
-                  <View style={styles.pkgItems}>
-                    {pkg.components.map((c) => (
-                      <View key={c.productId} style={styles.pkgItemRow}>
-                        <Icon name="checkCircle" size={15} color={Colors.mint} />
-                        <Text style={styles.pkgItemText}>
-                          {c.qty}x {c.productName}
-                        </Text>
+              <WarmInput
+                leftIcon="search"
+                value={pkgSearch}
+                onChangeText={(val) => {
+                  setPkgSearch(val);
+                }}
+                onSubmitEditing={() => void handleApplyPackageFilter(pkgSearch, pkgIncludeInactive)}
+                placeholder="Buscar paquete o artículo incluido..."
+                rightAdornment={
+                  pkgSearch.length > 0 ? (
+                    <Pressable
+                      onPress={() => void handleApplyPackageFilter('', pkgIncludeInactive)}
+                      hitSlop={8}
+                    >
+                      <Icon name="close" size={15} color={Colors.textSecondary} />
+                    </Pressable>
+                  ) : null
+                }
+              />
+
+              <View style={styles.toggleRow}>
+                <Text style={styles.toggleLabel}>Mostrar paquetes inactivos</Text>
+                <WarmSwitch
+                  value={pkgIncludeInactive}
+                  accessibilityLabel="Mostrar paquetes inactivos"
+                  onValueChange={(next) => void handleApplyPackageFilter(pkgSearch, next)}
+                />
+              </View>
+
+              {filteredPackages.length === 0 ? (
+                <View style={{ gap: Spacing.md }}>
+                  <EmptyState
+                    icon="inventory"
+                    title="Sin paquetes registrados"
+                    message="Agrupa artículos con precio preferente para cotizar eventos más rápido."
+                  />
+                  <Button
+                    label="Crear paquete"
+                    icon="plus"
+                    variant="brand"
+                    pill
+                    size="lg"
+                    fullWidth
+                    onPress={openCreatePackageModal}
+                  />
+                </View>
+              ) : (
+                filteredPackages.map((pkg) => {
+                  const retailSum = pkg.components.reduce(
+                    (sum, c) => sum + (c.dailyPrice ?? 0) * c.qty,
+                    0
+                  );
+                  const savings = retailSum > pkg.bundlePrice ? retailSum - pkg.bundlePrice : 0;
+                  const isToggling = togglingPkgId === pkg.id;
+
+                  return (
+                    <Card
+                      key={pkg.id}
+                      elevated
+                      style={!pkg.active ? { opacity: 0.72 } : undefined}
+                    >
+                      <View style={styles.cardTop}>
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.pkgBadgeRow}>
+                            <Badge
+                              label="PAQUETE PROMOCIONAL"
+                              bg={Colors.primarySoft}
+                              text={Colors.lilac}
+                              border={Colors.primaryBorder}
+                            />
+                            {!pkg.active ? (
+                              <Badge
+                                label="Inactivo"
+                                bg={Colors.surfaceSecondary}
+                                text={Colors.textSecondary}
+                                border={Colors.border}
+                              />
+                            ) : null}
+                            {savings > 0 ? (
+                              <Badge
+                                label={`Ahorro ${formatMXN(savings)}`}
+                                bg={Colors.mintSoft}
+                                text={Colors.mint}
+                                border={Colors.mintBorder}
+                              />
+                            ) : null}
+                          </View>
+                          <Text style={styles.productName}>{pkg.name}</Text>
+                          {pkg.description ? (
+                            <Text style={styles.productMeta}>{pkg.description}</Text>
+                          ) : null}
+                        </View>
+                        <View style={styles.priceBadge}>
+                          <Text style={[styles.priceText, { color: Colors.mint }]}>
+                            {formatMXN(pkg.bundlePrice)}
+                          </Text>
+                          <Text style={styles.priceSub}>por 24h</Text>
+                        </View>
                       </View>
-                    ))}
-                  </View>
-                </Card>
-              ))}
+
+                      <View style={styles.pkgItems}>
+                        {pkg.components.map((c) => (
+                          <View key={c.productId} style={styles.pkgItemRow}>
+                            <Icon name="checkCircle" size={15} color={Colors.mint} />
+                            <Text style={styles.pkgItemText} numberOfLines={1}>
+                              {c.qty}x {c.productName}
+                            </Text>
+                            {c.active === false ? (
+                              <Badge
+                                label="Inactivo"
+                                bg={Colors.warningSoft}
+                                text={Colors.warningDark}
+                                border={Colors.warningBorder}
+                              />
+                            ) : null}
+                          </View>
+                        ))}
+                      </View>
+
+                      <View style={styles.cardActions}>
+                        <View style={{ flex: 1 }}>
+                          <Button
+                            label="Editar"
+                            icon="edit"
+                            variant="secondary"
+                            pill
+                            size="sm"
+                            fullWidth
+                            onPress={() => openEditPackageModal(pkg)}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Button
+                            label={
+                              isToggling
+                                ? 'Guardando...'
+                                : pkg.active
+                                  ? 'Desactivar'
+                                  : 'Activar'
+                            }
+                            icon={pkg.active ? 'cancel' : 'checkCircle'}
+                            variant={pkg.active ? 'ghost' : 'success'}
+                            pill
+                            size="sm"
+                            fullWidth
+                            loading={isToggling}
+                            onPress={() => void handleTogglePackageActive(pkg)}
+                          />
+                        </View>
+                      </View>
+                    </Card>
+                  );
+                })
+              )}
             </View>
           ) : null}
 
@@ -856,6 +1202,164 @@ export default function AdminInventoryScreen() {
             fullWidth
             size="lg"
             disabled={!formName.trim() || savingProduct}
+          />
+        </ModalSheet>
+
+        {/* Create / Edit Package Modal */}
+        <ModalSheet
+          visible={pkgModalOpen}
+          title={editingPackage ? 'Editar paquete' : 'Nuevo paquete'}
+          subtitle={
+            editingPackage
+              ? 'Actualiza precio, estado o artículos incluidos'
+              : 'Agrupa productos activos con un precio preferente por 24h'
+          }
+          onClose={() => setPkgModalOpen(false)}
+        >
+          <WarmInput
+            label="Nombre del paquete"
+            placeholder="Ej. Paquete Fiesta 50 Personas"
+            value={pkgName}
+            onChangeText={setPkgName}
+          />
+          <WarmInput
+            label="Descripción (opcional)"
+            placeholder="Ej. 5 mesas redondas con mantel + 50 sillas Tiffany"
+            multiline
+            value={pkgDesc}
+            onChangeText={setPkgDesc}
+          />
+          <WarmInput
+            label="Precio del paquete por 24h (MXN)"
+            placeholder="Ej. 1850"
+            keyboardType="decimal-pad"
+            value={pkgPrice}
+            onChangeText={setPkgPrice}
+          />
+
+          {editingPackage ? (
+            <View style={styles.toggleRow}>
+              <Text style={styles.toggleLabel}>Paquete activo para cotizaciones</Text>
+              <WarmSwitch
+                value={pkgActive}
+                accessibilityLabel="Paquete activo para cotizaciones"
+                onValueChange={setPkgActive}
+              />
+            </View>
+          ) : null}
+
+          <View style={styles.pkgPickerSection}>
+            <View style={styles.fieldLabelRow}>
+              <Text style={styles.formLabel}>Artículos incluidos ({pkgItems.length})</Text>
+              {packageItemsRetailTotal > 0 ? (
+                <Text style={styles.retailRefText}>
+                  Valor individual: {formatMXN(packageItemsRetailTotal)}
+                </Text>
+              ) : null}
+            </View>
+
+            {pkgItems.length === 0 ? (
+              <Text style={styles.pkgPickerHint}>
+                Selecciona al menos un producto activo de la lista de abajo.
+              </Text>
+            ) : (
+              <View style={{ gap: Spacing.sm }}>
+                {pkgItems.map((it) => {
+                  const prod = products.find((p) => p.id === it.productId);
+                  return (
+                    <View key={it.productId} style={styles.selectedPkgItemRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.selectedPkgItemName} numberOfLines={1}>
+                          {prod?.name ?? 'Producto'}
+                        </Text>
+                        <Text style={styles.selectedPkgItemSub}>
+                          {prod ? `${formatMXN(prod.dailyPrice)} c/u` : ''}
+                        </Text>
+                      </View>
+                      <View style={styles.stepper}>
+                        <Pressable
+                          onPress={() => handleUpdatePackageItemQty(it.productId, it.quantity - 1)}
+                          style={styles.stepBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Disminuir cantidad"
+                        >
+                          <Icon name="minus" size={16} color={Colors.text} />
+                        </Pressable>
+                        <Text style={styles.stepVal}>{it.quantity}</Text>
+                        <Pressable
+                          onPress={() => handleUpdatePackageItemQty(it.productId, it.quantity + 1)}
+                          style={styles.stepBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Aumentar cantidad"
+                        >
+                          <Icon name="plus" size={16} color={Colors.text} />
+                        </Pressable>
+                      </View>
+                      <Pressable
+                        onPress={() => handleRemovePackageItem(it.productId)}
+                        hitSlop={8}
+                        style={styles.removeItemBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Quitar artículo"
+                      >
+                        <Icon name="close" size={15} color={Colors.dangerDark} />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            <Text style={[styles.formLabel, { marginTop: Spacing.sm }]}>
+              Agregar producto activo
+            </Text>
+            {activeProducts.length === 0 ? (
+              <Text style={styles.pkgPickerHint}>
+                Aún no tienes artículos activos en tu catálogo. Crea artículos primero en la pestaña
+                Artículos.
+              </Text>
+            ) : availableProductsForPackage.length === 0 ? (
+              <Text style={styles.pkgPickerHint}>
+                Todos tus productos activos ya están incluidos en este paquete.
+              </Text>
+            ) : (
+              <View style={styles.addProdChipWrap}>
+                {availableProductsForPackage.map((prod) => (
+                  <Pressable
+                    key={prod.id}
+                    onPress={() => handleAddProductToPackage(prod.id)}
+                    style={({ pressed }) => [
+                      styles.addProdChip,
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Icon name="plus" size={14} color={Colors.lilac} />
+                    <Text style={styles.addProdChipText} numberOfLines={1}>
+                      {prod.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+
+          {pkgError ? <Text style={styles.errorText}>{pkgError}</Text> : null}
+
+          <Button
+            label={
+              savingPkg
+                ? 'Guardando...'
+                : editingPackage
+                  ? 'Actualizar paquete'
+                  : 'Crear paquete'
+            }
+            variant="brand"
+            pill
+            onPress={handleSavePackage}
+            loading={savingPkg}
+            fullWidth
+            size="lg"
+            disabled={!pkgName.trim() || pkgItems.length === 0 || savingPkg}
           />
         </ModalSheet>
       </SafeAreaView>
@@ -1185,6 +1689,81 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     lineHeight: 17,
+    color: Colors.text,
+  },
+  pkgBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  pkgPickerSection: {
+    gap: Spacing.sm,
+    paddingTop: Spacing.xs,
+  },
+  retailRefText: {
+    ...Typography.numeric,
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.mint,
+  },
+  pkgPickerHint: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    lineHeight: 17,
+  },
+  selectedPkgItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.sm + 2,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  selectedPkgItemName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.text,
+  },
+  selectedPkgItemSub: {
+    ...Typography.numeric,
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  removeItemBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: Colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: Colors.dangerBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addProdChipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs + 2,
+  },
+  addProdChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: Spacing.sm + 4,
+    paddingVertical: 7,
+    borderRadius: Radii.pill,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primaryBorder,
+    maxWidth: '100%',
+  },
+  addProdChipText: {
+    fontSize: 12,
+    fontWeight: '600',
     color: Colors.text,
   },
 });
