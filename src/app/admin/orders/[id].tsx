@@ -21,7 +21,7 @@ import { DateTimePickerField } from '@/components/DateTimePickerField';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState, ModalSheet } from '@/components/ModalSheet';
-import { Badge, OrderStatusBadge } from '@/components/StatusBadge';
+import { Badge, BadgeTones, OrderStatusBadge } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { WarmSwitch } from '@/components/WarmSwitch';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
@@ -38,30 +38,10 @@ const LOCATION_SOURCE_META: Record<
   LocationSource,
   { label: string; bg: string; text: string; border: string }
 > = {
-  whatsapp_location: {
-    label: 'Ubicación WhatsApp',
-    bg: Colors.mintSoft,
-    text: Colors.mint,
-    border: Colors.mintBorder,
-  },
-  maps_link: {
-    label: 'Link Google Maps',
-    bg: Colors.skySoft,
-    text: Colors.sky,
-    border: Colors.skyBorder,
-  },
-  pin_manual: {
-    label: 'Pin manual',
-    bg: Colors.primarySoft,
-    text: Colors.lilac,
-    border: Colors.primaryBorder,
-  },
-  text_only: {
-    label: 'Solo texto',
-    bg: Colors.surfaceSecondary,
-    text: Colors.textSecondary,
-    border: Colors.borderStrong,
-  },
+  whatsapp_location: { label: 'Ubicación WhatsApp', ...BadgeTones.forest },
+  maps_link: { label: 'Link Google Maps', ...BadgeTones.navy },
+  pin_manual: { label: 'Pin manual', ...BadgeTones.ivory },
+  text_only: { label: 'Solo texto', ...BadgeTones.graphite },
 };
 
 function getInitials(name: string): string {
@@ -508,33 +488,25 @@ export default function AdminOrderDetailScreen() {
                 ) : null}
                 <Badge
                   label={`${order.eventDateLabel} · ${order.eventTimeLabel}`}
-                  bg={Colors.skySoft}
-                  text={Colors.sky}
-                  border={Colors.skyBorder}
+                  {...BadgeTones.graphite}
                   large
                 />
                 <Badge
                   label={`Zona ${order.zoneName}`}
-                  bg={Colors.skySoft}
-                  text={Colors.sky}
-                  border={Colors.skyBorder}
+                  {...BadgeTones.graphite}
                   large
                 />
                 {assignedDriver && assignedVehicle ? (
                   <Badge
                     label={`${assignedDriver.name}${isAssignedToMe ? ' (Tú)' : ''} · ${assignedVehicle.plates}`}
-                    bg={Colors.mintSoft}
-                    text={Colors.mint}
-                    border={Colors.mintBorder}
+                    {...BadgeTones.navy}
                     large
                   />
                 ) : null}
                 {order.isAnonymized ? (
                   <Badge
                     label="Cliente anonimizado (ARCO)"
-                    bg={Colors.surfaceSecondary}
-                    text={Colors.textSecondary}
-                    border={Colors.borderStrong}
+                    {...BadgeTones.graphite}
                     large
                   />
                 ) : null}
@@ -604,21 +576,11 @@ export default function AdminOrderDetailScreen() {
                           ? 'Aprobada'
                           : 'Rechazada'
                     }
-                    bg={
-                      order.modificationRequest.status === 'approved'
-                        ? Colors.mintSoft
-                        : order.modificationRequest.status === 'rejected'
-                          ? Colors.dangerSoft
-                          : Colors.skySoft
-                    }
-                    text={
-                      order.modificationRequest.status === 'approved'
-                        ? Colors.mint
-                        : order.modificationRequest.status === 'rejected'
-                          ? Colors.dangerDark
-                          : Colors.sky
-                    }
-                    border={Colors.border}
+                    {...(order.modificationRequest.status === 'approved'
+                      ? BadgeTones.forest
+                      : order.modificationRequest.status === 'rejected'
+                        ? BadgeTones.crimson
+                        : BadgeTones.ochre)}
                   />
                 </View>
                 <Text style={styles.helperText}>{order.modificationRequest.reason}</Text>
@@ -740,9 +702,7 @@ export default function AdminOrderDetailScreen() {
                   {isAssignedToMe ? (
                     <Badge
                       label="Asignado a ti"
-                      bg={Colors.mintSoft}
-                      text={Colors.mint}
-                      border={Colors.mintBorder}
+                      {...BadgeTones.forest}
                     />
                   ) : null}
                 </View>
@@ -790,11 +750,7 @@ export default function AdminOrderDetailScreen() {
                     <View style={styles.rowBetween}>
                       <Badge
                         label={dr.kind === 'damaged' ? 'Dañado' : 'Faltante'}
-                        bg={dr.kind === 'damaged' ? Colors.coralSoft : Colors.dangerSoft}
-                        text={dr.kind === 'damaged' ? Colors.coralWarm : Colors.dangerDark}
-                        border={
-                          dr.kind === 'damaged' ? Colors.coralBorder : Colors.dangerBorder
-                        }
+                        {...(dr.kind === 'damaged' ? BadgeTones.ochre : BadgeTones.crimson)}
                       />
                       <Text style={styles.damageQty}>{dr.quantity} pzas</Text>
                     </View>
@@ -943,9 +899,7 @@ export default function AdminOrderDetailScreen() {
                 <Text style={styles.sectionTitle}>Ubicación y confirmación</Text>
                 <Badge
                   label={order.locationConfirmed ? 'Ubicación confirmada' : 'Sin confirmar'}
-                  bg={order.locationConfirmed ? Colors.mintSoft : Colors.coralSoft}
-                  text={order.locationConfirmed ? Colors.mint : Colors.coralWarm}
-                  border={order.locationConfirmed ? Colors.mintBorder : Colors.coralBorder}
+                  {...(order.locationConfirmed ? BadgeTones.forest : BadgeTones.ochre)}
                 />
               </View>
 
@@ -954,9 +908,7 @@ export default function AdminOrderDetailScreen() {
                 {order.mapsUrl ? (
                   <Badge
                     label="Google Maps listo"
-                    bg={Colors.mintSoft}
-                    text={Colors.mint}
-                    border={Colors.mintBorder}
+                    {...BadgeTones.forest}
                   />
                 ) : null}
               </View>
@@ -1029,9 +981,7 @@ export default function AdminOrderDetailScreen() {
                   <Text style={styles.sectionTitle}>Paquetes contratados</Text>
                   <Badge
                     label={`${order.packagesSnapshot.length} paquete(s)`}
-                    bg={Colors.primarySoft}
-                    text={Colors.lilac}
-                    border={Colors.primaryBorder}
+                    {...BadgeTones.ivory}
                   />
                 </View>
                 {order.packagesSnapshot.map((pkg) => (
@@ -1169,15 +1119,11 @@ export default function AdminOrderDetailScreen() {
                   </View>
                   <Badge
                     label={isMe ? 'Tú · Admin' : isAdminDriver ? 'Admin' : 'Repartidor'}
-                    bg={isMe ? Colors.primarySoft : isAdminDriver ? Colors.skySoft : Colors.mintSoft}
-                    text={isMe ? Colors.lilac : isAdminDriver ? Colors.sky : Colors.mint}
-                    border={
-                      isMe
-                        ? Colors.primaryBorder
-                        : isAdminDriver
-                          ? Colors.skyBorder
-                          : Colors.mintBorder
-                    }
+                    {...(isMe
+                      ? BadgeTones.ivory
+                      : isAdminDriver
+                        ? BadgeTones.navy
+                        : BadgeTones.forest)}
                   />
                 </Pressable>
               );
@@ -1308,9 +1254,7 @@ export default function AdminOrderDetailScreen() {
                       <Text style={styles.damageName}>{itemName}</Text>
                       <Badge
                         label={dmg.type === 'broken' ? 'Dañado' : 'Faltante'}
-                        bg={dmg.type === 'broken' ? Colors.coralSoft : Colors.dangerSoft}
-                        text={dmg.type === 'broken' ? Colors.coralWarm : Colors.dangerDark}
-                        border={Colors.border}
+                        {...(dmg.type === 'broken' ? BadgeTones.ochre : BadgeTones.crimson)}
                       />
                     </View>
                     <View style={[styles.rowBetween, { marginTop: 6 }]}>

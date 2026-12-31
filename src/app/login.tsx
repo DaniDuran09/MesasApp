@@ -17,7 +17,7 @@ import { Button } from '@/components/Button';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { ModalSheet } from '@/components/ModalSheet';
-import { Badge } from '@/components/StatusBadge';
+import { Badge, BadgeTones } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
@@ -172,9 +172,7 @@ export default function LoginScreen() {
                 </Text>
                 <Badge
                   label={healthOk ? '/health OK' : 'Sin conexión'}
-                  bg={healthOk ? Colors.mintSoft : Colors.coralSoft}
-                  text={healthOk ? Colors.mint : Colors.coralWarm}
-                  border={healthOk ? Colors.mintBorder : Colors.coralBorder}
+                  {...(healthOk ? BadgeTones.forest : BadgeTones.ochre)}
                 />
               </GlassSurface>
             </Pressable>

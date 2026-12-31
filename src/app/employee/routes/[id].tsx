@@ -17,7 +17,7 @@ import { Card } from '@/components/Card';
 import { ConnectivityBanner } from '@/components/ConnectivityBanner';
 import { Icon } from '@/components/Icon';
 import { EmptyState, ModalSheet } from '@/components/ModalSheet';
-import { Badge, FulfillmentStatusBadge } from '@/components/StatusBadge';
+import { Badge, BadgeTones, FulfillmentStatusBadge } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
@@ -209,9 +209,7 @@ export default function EmployeeRouteDetailScreen() {
             <View style={styles.rowBetween}>
               <Badge
                 label={`${route.scheduledTimeLabel} · #${route.orderFolio}`}
-                bg={Colors.skySoft}
-                text={Colors.sky}
-                border={Colors.skyBorder}
+                {...BadgeTones.graphite}
                 large
               />
               <FulfillmentStatusBadge status={route.status} large />
@@ -261,9 +259,7 @@ export default function EmployeeRouteDetailScreen() {
                 <Text style={styles.stepTitle}>Fase 1 · Carga en bodega</Text>
                 <Badge
                   label={`${route.loadingChecklist.filter((i) => i.done).length}/${route.loadingChecklist.length}`}
-                  bg={Colors.skySoft}
-                  text={Colors.sky}
-                  border={Colors.skyBorder}
+                  {...BadgeTones.ivory}
                   large
                 />
               </View>
@@ -329,9 +325,7 @@ export default function EmployeeRouteDetailScreen() {
                   <Text style={styles.stepTitle}>Fase 2 · Entrega en sitio</Text>
                   <Badge
                     label={`${route.deliveryChecklist.filter((i) => i.done).length}/${route.deliveryChecklist.length}`}
-                    bg={Colors.skySoft}
-                    text={Colors.sky}
-                    border={Colors.skyBorder}
+                    {...BadgeTones.ivory}
                     large
                   />
                 </View>
@@ -533,9 +527,7 @@ export default function EmployeeRouteDetailScreen() {
                   <Text style={styles.stepTitle}>Evidencias y mermas</Text>
                   <Badge
                     label={`${route.damageReports.length}`}
-                    bg={Colors.coralSoft}
-                    text={Colors.coralWarm}
-                    border={Colors.coralBorder}
+                    {...(route.damageReports.length > 0 ? BadgeTones.ochre : BadgeTones.graphite)}
                   />
                 </View>
 
@@ -567,11 +559,7 @@ export default function EmployeeRouteDetailScreen() {
                     <View style={styles.rowBetween}>
                       <Badge
                         label={dr.kind === 'damaged' ? 'Dañado' : 'Faltante'}
-                        bg={dr.kind === 'damaged' ? Colors.coralSoft : Colors.dangerSoft}
-                        text={dr.kind === 'damaged' ? Colors.coralWarm : Colors.dangerDark}
-                        border={
-                          dr.kind === 'damaged' ? Colors.coralBorder : Colors.dangerBorder
-                        }
+                        {...(dr.kind === 'damaged' ? BadgeTones.ochre : BadgeTones.crimson)}
                       />
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
                         <Text style={styles.damageQty}>{dr.quantity} pzas</Text>

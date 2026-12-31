@@ -6,7 +6,7 @@ import { AmbientBackground } from '@/components/AmbientBackground';
 import { Card } from '@/components/Card';
 import { Icon, type IconName } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
-import { Badge } from '@/components/StatusBadge';
+import { Badge, BadgeTones } from '@/components/StatusBadge';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
 import type { AlertType } from '@/types';
@@ -103,9 +103,11 @@ export default function AdminAlertsScreen() {
                         <View style={styles.topRow}>
                           <Badge
                             label={meta.label}
-                            bg={meta.bg}
-                            text={meta.color}
-                            border={meta.border}
+                            {...(alert.type === 'expiring_soon' || alert.type === 'escalated'
+                              ? BadgeTones.crimson
+                              : alert.type === 'damage_report' || alert.type === 'pre_reservation'
+                                ? BadgeTones.ochre
+                                : BadgeTones.navy)}
                           />
                           {!alert.read ? <View style={styles.dot} /> : null}
                         </View>

@@ -16,7 +16,7 @@ import { Card } from '@/components/Card';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { ModalSheet } from '@/components/ModalSheet';
-import { Badge } from '@/components/StatusBadge';
+import { Badge, BadgeTones } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
@@ -25,21 +25,15 @@ import { ApiClientError, toMoneyNumber } from '@/types/api';
 const VEHICLE_STATUS_META = {
   disponible: {
     label: 'Disponible',
-    bg: Colors.mintSoft,
-    text: Colors.mint,
-    border: Colors.mintBorder,
+    ...BadgeTones.forest,
   },
   en_ruta: {
     label: 'En ruta',
-    bg: Colors.coralSoft,
-    text: Colors.coralWarm,
-    border: Colors.coralBorder,
+    ...BadgeTones.navy,
   },
   mantenimiento: {
     label: 'Mantenimiento',
-    bg: Colors.warningSoft,
-    text: Colors.warningDark,
-    border: Colors.warningBorder,
+    ...BadgeTones.ochre,
   },
 } as const;
 
@@ -345,22 +339,13 @@ export default function AdminLogisticsScreen() {
             <View style={styles.pillsRow}>
               <Badge
                 label={currentUser?.apiRole === 'superadmin' ? 'Superadmin' : 'Administrador'}
-                bg={Colors.primarySoft}
-                text={Colors.lilac}
-                border={Colors.primaryBorder}
+                {...BadgeTones.ivory}
               />
               <Badge
                 label={apiMode === 'live' ? 'API Live HTTP' : 'Modo Local'}
-                bg={Colors.skySoft}
-                text={Colors.sky}
-                border={Colors.skyBorder}
+                {...BadgeTones.graphite}
               />
-              <Badge
-                label="Operación Activa"
-                bg={Colors.mintSoft}
-                text={Colors.mint}
-                border={Colors.mintBorder}
-              />
+              <Badge label="Operación Activa" {...BadgeTones.forest} />
             </View>
           </GlassSurface>
 
@@ -464,9 +449,11 @@ export default function AdminLogisticsScreen() {
                   </View>
                   <Badge
                     label={`${assignedCount} ruta${assignedCount === 1 ? '' : 's'}`}
-                    bg={isMe ? Colors.primarySoft : Colors.mintSoft}
-                    text={isMe ? Colors.lilac : Colors.mint}
-                    border={isMe ? Colors.primaryBorder : Colors.mintBorder}
+                    {...(assignedCount === 0
+                      ? BadgeTones.graphite
+                      : isMe
+                        ? BadgeTones.navy
+                        : BadgeTones.forest)}
                   />
                 </View>
               </Card>
@@ -557,9 +544,7 @@ export default function AdminLogisticsScreen() {
                 </View>
                 <Badge
                   label={formatMXN(zone.flatFee)}
-                  bg={Colors.skySoft}
-                  text={Colors.sky}
-                  border={Colors.skyBorder}
+                  {...BadgeTones.ivory}
                   large
                 />
               </View>

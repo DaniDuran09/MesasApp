@@ -16,7 +16,7 @@ import { CountdownPill } from '@/components/CountdownPill';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
-import { Badge, OrderStatusBadge } from '@/components/StatusBadge';
+import { Badge, BadgeTones, OrderStatusBadge } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
@@ -305,9 +305,7 @@ export default function AdminOrdersScreen() {
                 <Text style={styles.sectionTitle}>Por confirmar y alertas</Text>
                 <Badge
                   label={`${heroCarouselItems.length} prioritario${heroCarouselItems.length === 1 ? '' : 's'}`}
-                  bg={Colors.coralSoft}
-                  text={Colors.coralWarm}
-                  border={Colors.coralBorder}
+                  {...BadgeTones.ochre}
                 />
               </View>
 
@@ -410,9 +408,7 @@ export default function AdminOrdersScreen() {
                             ) : (
                               <Badge
                                 label={order.eventDateLabel}
-                                bg={Colors.skySoft}
-                                text={Colors.sky}
-                                border={Colors.skyBorder}
+                                {...BadgeTones.graphite}
                               />
                             )}
                           </View>
@@ -519,25 +515,19 @@ export default function AdminOrdersScreen() {
                         {order.modificationRequest?.status === 'pending' ? (
                           <Badge
                             label="Modificación pendiente"
-                            bg={Colors.purpleSoft}
-                            text={Colors.lilac}
-                            border={Colors.primaryBorder}
+                            {...BadgeTones.ivory}
                           />
                         ) : null}
                         {order.escalated ? (
                           <Badge
                             label="Escalado a atención"
-                            bg={Colors.coralSoft}
-                            text={Colors.coralWarm}
-                            border={Colors.coralBorder}
+                            {...BadgeTones.crimson}
                           />
                         ) : null}
                         {order.damageReports.length > 0 && order.status !== 'closed' ? (
                           <Badge
                             label={`${order.damageReports.length} merma${order.damageReports.length === 1 ? '' : 's'}`}
-                            bg={Colors.warningSoft}
-                            text={Colors.warningDark}
-                            border={Colors.warningBorder}
+                            {...BadgeTones.ochre}
                           />
                         ) : null}
                       </View>

@@ -6,7 +6,7 @@ import { Card } from '@/components/Card';
 import { ConnectivityBanner } from '@/components/ConnectivityBanner';
 import { Icon } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
-import { Badge } from '@/components/StatusBadge';
+import { Badge, BadgeTones } from '@/components/StatusBadge';
 import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/features/auth/AppContext';
 
@@ -106,32 +106,12 @@ export default function EmployeeOutboxScreen() {
               {outbox.map((mut) => {
                 const statusMeta =
                   mut.status === 'synced'
-                    ? {
-                        label: 'Sincronizado',
-                        bg: Colors.mintSoft,
-                        text: Colors.mint,
-                        border: Colors.mintBorder,
-                      }
+                    ? { label: 'Sincronizado', ...BadgeTones.forest }
                     : mut.status === 'syncing'
-                      ? {
-                          label: 'Sincronizando',
-                          bg: Colors.skySoft,
-                          text: Colors.sky,
-                          border: Colors.skyBorder,
-                        }
+                      ? { label: 'Sincronizando', ...BadgeTones.navy }
                       : mut.status === 'failed'
-                        ? {
-                            label: `Error (${mut.retryCount})`,
-                            bg: Colors.dangerSoft,
-                            text: Colors.dangerDark,
-                            border: Colors.dangerBorder,
-                          }
-                        : {
-                            label: 'Pendiente',
-                            bg: Colors.coralSoft,
-                            text: Colors.coralWarm,
-                            border: Colors.coralBorder,
-                          };
+                        ? { label: `Error (${mut.retryCount})`, ...BadgeTones.crimson }
+                        : { label: 'Pendiente', ...BadgeTones.ochre };
 
                 return (
                   <Card key={mut.clientMutationId}>

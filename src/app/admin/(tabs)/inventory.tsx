@@ -15,7 +15,7 @@ import { Card } from '@/components/Card';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState, ModalSheet } from '@/components/ModalSheet';
-import { Badge } from '@/components/StatusBadge';
+import { Badge, BadgeTones } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { WarmSwitch } from '@/components/WarmSwitch';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
@@ -616,9 +616,7 @@ export default function AdminInventoryScreen() {
                             {!p.active ? (
                               <Badge
                                 label="Inactivo"
-                                bg={Colors.surfaceSecondary}
-                                text={Colors.textSecondary}
-                                border={Colors.border}
+                                {...BadgeTones.graphite}
                               />
                             ) : null}
                           </View>
@@ -806,24 +804,18 @@ export default function AdminInventoryScreen() {
                           <View style={styles.pkgBadgeRow}>
                             <Badge
                               label="PAQUETE PROMOCIONAL"
-                              bg={Colors.primarySoft}
-                              text={Colors.lilac}
-                              border={Colors.primaryBorder}
+                              {...BadgeTones.ivory}
                             />
                             {!pkg.active ? (
                               <Badge
                                 label="Inactivo"
-                                bg={Colors.surfaceSecondary}
-                                text={Colors.textSecondary}
-                                border={Colors.border}
+                                {...BadgeTones.graphite}
                               />
                             ) : null}
                             {savings > 0 ? (
                               <Badge
                                 label={`Ahorro ${formatMXN(savings)}`}
-                                bg={Colors.mintSoft}
-                                text={Colors.mint}
-                                border={Colors.mintBorder}
+                                {...BadgeTones.forest}
                               />
                             ) : null}
                           </View>
@@ -850,9 +842,7 @@ export default function AdminInventoryScreen() {
                             {c.active === false ? (
                               <Badge
                                 label="Inactivo"
-                                bg={Colors.warningSoft}
-                                text={Colors.warningDark}
-                                border={Colors.warningBorder}
+                                {...BadgeTones.ochre}
                               />
                             ) : null}
                           </View>
@@ -910,25 +900,10 @@ export default function AdminInventoryScreen() {
                 inventoryLogs.map((log) => {
                   const badge =
                     log.type === 'damage'
-                      ? {
-                          label: 'Daño',
-                          bg: Colors.coralSoft,
-                          text: Colors.coralWarm,
-                          border: Colors.coralBorder,
-                        }
+                      ? { label: 'Daño', ...BadgeTones.ochre }
                       : log.type === 'missing'
-                        ? {
-                            label: 'Faltante',
-                            bg: Colors.dangerSoft,
-                            text: Colors.dangerDark,
-                            border: Colors.dangerBorder,
-                          }
-                        : {
-                            label: 'Ingreso / Reparación',
-                            bg: Colors.mintSoft,
-                            text: Colors.mint,
-                            border: Colors.mintBorder,
-                          };
+                        ? { label: 'Faltante', ...BadgeTones.crimson }
+                        : { label: 'Ingreso / Reparación', ...BadgeTones.forest };
                   return (
                     <Card key={log.id}>
                       <View style={styles.cardTop}>

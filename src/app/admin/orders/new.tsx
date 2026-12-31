@@ -15,7 +15,7 @@ import { DateTimePickerField } from '@/components/DateTimePickerField';
 import { GlassSurface } from '@/components/GlassSurface';
 import { Icon } from '@/components/Icon';
 import { EmptyState } from '@/components/ModalSheet';
-import { Badge } from '@/components/StatusBadge';
+import { Badge, BadgeTones } from '@/components/StatusBadge';
 import { WarmInput } from '@/components/WarmInput';
 import { WarmSwitch } from '@/components/WarmSwitch';
 import { Colors, formatMXN, Radii, Spacing, Typography } from '@/constants/theme';
@@ -365,9 +365,7 @@ export default function NewQuotePreReserveScreen() {
                   <Text style={styles.sectionTitle}>1. Mobiliario y paquetes</Text>
                   <Badge
                     label={`${totalSelectedCount} seleccionado(s)`}
-                    bg={totalSelectedCount > 0 ? Colors.mintSoft : Colors.primarySoft}
-                    text={totalSelectedCount > 0 ? Colors.mint : Colors.lilac}
-                    border={totalSelectedCount > 0 ? Colors.mintBorder : Colors.primaryBorder}
+                    {...(totalSelectedCount > 0 ? BadgeTones.forest : BadgeTones.graphite)}
                   />
                 </View>
 
@@ -505,9 +503,7 @@ export default function NewQuotePreReserveScreen() {
                               <Text style={styles.productName}>{pkg.name}</Text>
                               <Badge
                                 label="PAQUETE"
-                                bg={Colors.primarySoft}
-                                text={Colors.lilac}
-                                border={Colors.primaryBorder}
+                                {...BadgeTones.ivory}
                               />
                             </View>
                             <Text style={[styles.productMeta, { color: Colors.mint }]}>
@@ -806,9 +802,7 @@ export default function NewQuotePreReserveScreen() {
                     <Text style={styles.sectionTitle}>Cotización #{quote.quoteId.slice(-6)}</Text>
                     <Badge
                       label={quote.allAvailable ? 'Disponible' : 'Stock insuficiente'}
-                      bg={quote.allAvailable ? Colors.mintSoft : Colors.dangerSoft}
-                      text={quote.allAvailable ? Colors.mint : Colors.dangerDark}
-                      border={quote.allAvailable ? Colors.mintBorder : Colors.dangerBorder}
+                      {...(quote.allAvailable ? BadgeTones.forest : BadgeTones.crimson)}
                     />
                   </View>
 
@@ -934,15 +928,9 @@ export default function NewQuotePreReserveScreen() {
                       label={
                         detectedLocationSource === 'maps_link' ? 'Link Google Maps' : 'Solo texto'
                       }
-                      bg={
-                        detectedLocationSource === 'text_only' ? Colors.skySoft : Colors.mintSoft
-                      }
-                      text={detectedLocationSource === 'text_only' ? Colors.sky : Colors.mint}
-                      border={
-                        detectedLocationSource === 'text_only'
-                          ? Colors.skyBorder
-                          : Colors.mintBorder
-                      }
+                      {...(detectedLocationSource === 'maps_link'
+                        ? BadgeTones.forest
+                        : BadgeTones.graphite)}
                     />
                   </View>
                 </Card>
